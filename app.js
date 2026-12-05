@@ -1120,15 +1120,14 @@ async function handleSaleSubmit(e) {
         soldBy: sessionStorage.getItem('activeEmployee') || 'Dueño'
     };
 
-    sales.push(sale);
-    // Descontar stock
-    const idx = products.findIndex(p => p.id === productId);
-    products[idx].quantity -= qty;
-
+    const submit=e.submitter||document.getElementById('btn-sale-submit');
+    if(submit?.disabled)return;
+    if(discount<0||discount>100){showToast('Descuento inválido','error');return;}
+    if(submit)submit.disabled=true;
     try {
-        await saveSale(sale);
-        await saveProduct(products[idx]);
-        deductInsumosFromSale(productId, qty);
+        await CashCore.sales([sale],{prepare:tx=>CashCore.stock(tx,[sale],recipes,true)});
+        sales.push(sale);
+        CashCore.applyLocalStock([sale],products,recipes,insumos);
         addHistory('sale', `Venta: ${qty}x ${product.name} por ${formatCurrency(sale.total)}`);
         // Invalidar caché de datos de negocio tras nueva venta
         AppCache.invalidateBusinessData();
@@ -1142,14 +1141,10 @@ async function handleSaleSubmit(e) {
         document.getElementById('sale-summary').style.display = 'none';
         document.getElementById('sale-discount-row').style.display = 'none';
         updateSaleProductList();
-        printSaleTicket(sale);
+        try{printSaleTicket(sale);}catch(err){console.warn('Venta guardada; impresión no disponible',err);}
     } catch (error) {
-        // Revertir cambios locales si falla
-        sales = sales.filter(s => s.id !== sale.id);
-        products[idx].quantity += qty;
-        renderAll();
-        showToast('⚠️ Error registrando venta. Intenta de nuevo.', 'error');
-    }
+        showToast(error.message||'No se pudo registrar la venta','error');
+    } finally {if(submit)submit.disabled=false;}
 }
 
 
@@ -2565,6 +2560,7 @@ function cancelExpenseEdit() {
 function deleteExpense(id) {
     const x = expenses.find(e => e.id === id);
     if (!x) return;
+    if(x.shiftId){showToast('Un gasto vinculado al turno no puede eliminarse; requiere ajuste documentado.','warning');return;}
     const deleted = { ...x };
     expenses = expenses.filter(e => e.id !== id);
     deleteExpenseFromDB(id);
@@ -3842,30 +3838,12 @@ async function voidSale(saleId) {
     try {
         await CashCore.movement('devolucion',sale.total,sale.method||'Efectivo','Anulación: '+sale.productName,{id:'void_'+sale.id,profit:sale.profit||0,prepare:async tx=>{
             const snap=await tx.get(userCollection('sales').doc(sale.id));if(!snap.exists||snap.data().voided)throw new Error('Venta ya anulada');
-            return [{collection:'sales',id:sale.id,update:true,data:{voided:true,voidedAt:new Date().toISOString()}}];
+            const fresh=snap.data();if(fresh.total!==sale.total||fresh.quantity!==sale.quantity)throw new Error('La venta cambió; actualiza');return [{collection:'sales',id:sale.id,update:true,data:{voided:true,voidedAt:new Date().toISOString()}},...await CashCore.stock(tx,[{productId:sale.productId,quantity:-sale.quantity}],recipes)];
         }});
     } catch(e){showToast(e.message,'error');return;}
     sale.voided=true; sale.voidedAt=new Date().toISOString();
 
-    // Devolver stock al producto
-    const product = getProduct(sale.productId);
-    if (product) {
-        product.quantity += sale.quantity;
-        await saveProduct(product);
-    }
-
-    // Devolver insumos si tiene receta
-    const recipe = recipes.find(r => r.productId === sale.productId);
-    if (recipe) {
-        for (const ing of recipe.ingredients) {
-            const insumo = insumos.find(i => i.id === ing.insumoId);
-            if (insumo) {
-                insumo.currentStock += ing.quantity * sale.quantity;
-                await saveInsumo(insumo);
-            }
-        }
-    }
-
+    CashCore.applyLocalStock([{productId:sale.productId,quantity:-sale.quantity}],products,recipes,insumos);
     addHistory('delete', `Venta anulada: ${sale.quantity}x ${sale.productName} (${formatCurrency(sale.total)})`);
     // Invalidar caché tras anular venta
     AppCache.invalidateBusinessData();
@@ -4439,7 +4417,7 @@ async function loadFullDemo() {
                     soldBy: demoEmployees[Math.floor(Math.random() * 2)].name
                 };
                 sales.push(sale);
-                await saveSale(sale);
+                await userCollection('sales').doc(sale.id).set(sale);
             }
         }
 
