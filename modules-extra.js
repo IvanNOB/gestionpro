@@ -770,27 +770,16 @@ async function addCombo() {
     showToast(`Combo "${name}" creado ($${Math.round(price).toLocaleString('es-CO')})`, 'success');
 }
 
-async function sellCombo(id) {
-    const combo = combos.find(c => c.id === id);
-    if (!combo) return;
-    const method = document.getElementById('pos-method')?.value || 'Efectivo';
-
-    // Registrar como venta
-    const sale = { id: generateId(), productId: 'combo_' + combo.id, productName: '🎁 ' + combo.name, quantity: 1, price: combo.price, cost: combo.totalCost, discount: 0, discountAmount: 0, total: combo.price, profit: combo.profit, client: '', method, notes: 'Combo', date: new Date().toISOString(), soldBy: sessionStorage.getItem('activeEmployee') || 'Dueño' };
-    sales.push(sale);
-    await saveSale(sale);
-
-    // Descontar stock de cada producto del combo
-    for (const item of combo.items) {
-        if (item.productId) {
-            const product = products.find(p => p.id === item.productId);
-            if (product && product.quantity > 0) { product.quantity--; await saveProduct(product); }
-        }
-    }
-
-    if (navigator.vibrate) navigator.vibrate(100);
-    showToast(`💰 Combo "${combo.name}" vendido: ${formatCurrency(combo.price)}`, 'success');
-    renderAll();
+let comboBusy=false;
+async function sellCombo(id){
+    const combo=combos.find(c=>c.id===id);if(!combo||comboBusy)return;comboBusy=true;
+    try{
+        const method=document.getElementById('pos-method-page')?.value||'Efectivo';
+        const sale={id:generateId(),productId:'combo_'+combo.id,productName:'Combo '+combo.name,quantity:1,price:combo.price,cost:combo.totalCost||0,total:combo.price,profit:combo.profit??combo.price-(combo.totalCost||0),client:'',method,notes:'Combo',date:new Date().toISOString(),soldBy:CashCore.actor()};
+        const stockLines=combo.items.filter(i=>i.productId).map(i=>({productId:i.productId,quantity:i.qty||1}));
+        await CashCore.sales([sale],{prepare:tx=>CashCore.stock(tx,stockLines,recipes)});
+        sales.push(sale);CashCore.applyLocalStock(stockLines,products,recipes,insumos);AppCache.invalidateBusinessData();renderAll();showToast('Combo vendido: '+formatCurrency(combo.price),'success');
+    }catch(e){showToast(e.message,'error');}finally{comboBusy=false;}
 }
 
 async function deleteCombo(id) {
@@ -866,34 +855,15 @@ async function addQuote() {
     showToast(`Cotización para "${client}" creada: ${formatCurrency(total)}`, 'success');
 }
 
-async function convertQuoteToSale(id) {
-    const quote = quotes.find(q => q.id === id);
-    if (!quote) return;
-    const methodResult = await showModal({
-        title: '💰 Convertir Cotización en Venta',
-        fields: [{ label: 'Método de pago', type: 'select', defaultValue: 'Efectivo', options: [
-            { value: 'Efectivo', label: '💵 Efectivo' },
-            { value: 'Tarjeta', label: '💳 Tarjeta' },
-            { value: 'Transferencia', label: '🏦 Transferencia' }
-        ]}],
-        confirmText: '💰 Cobrar'
-    });
-    if (!methodResult) return;
-    const method = methodResult[0];
-
-    for (const item of quote.items) {
-        const product = products.find(p => p.name === item.name);
-        const sale = { id: generateId(), productId: product?.id || '', productName: item.name, quantity: item.qty, price: item.price, cost: product?.cost || 0, discount: 0, discountAmount: 0, total: item.price * item.qty, profit: (item.price - (product?.cost || 0)) * item.qty, client: quote.client, method, notes: 'Desde cotización', date: new Date().toISOString(), soldBy: sessionStorage.getItem('activeEmployee') || 'Dueño' };
-        sales.push(sale);
-        await saveSale(sale);
-        if (product) { product.quantity = Math.max(0, product.quantity - item.qty); await saveProduct(product); }
-    }
-
-    quote.status = 'convertida';
-    await firestoreOperation(() => userCollection('quotes').doc(id).update({ status: 'convertida' }));
-    renderQuotes();
-    renderAll();
-    showToast(`Cotización convertida en venta: ${formatCurrency(quote.total)}`, 'success');
+async function convertQuoteToSale(id){
+    const quote=quotes.find(q=>q.id===id);if(!quote||quote.status==='convertida')return;
+    const methodResult=await showModal({title:'Convertir cotización en venta',fields:[{label:'Método de pago',type:'select',defaultValue:'Efectivo',options:CashCore.methods.map(m=>({value:m,label:m}))}],confirmText:'Cobrar'});if(!methodResult)return;
+    const method=methodResult[0];
+    const lines=quote.items.map((item,i)=>{const product=products.find(p=>p.name===item.name);const cost=product?.cost||0;return {id:'quote_'+id+'_'+i,productId:product?.id||'',productName:item.name,quantity:item.qty,price:item.price,cost,total:item.price*item.qty,profit:(item.price-cost)*item.qty,client:quote.client,method,notes:'Desde cotización',date:new Date().toISOString(),soldBy:CashCore.actor()};});
+    try{
+        await CashCore.sales(lines,{id:'quote_'+id,prepare:async tx=>{const q=(await tx.get(userCollection('quotes').doc(id))).data();if(!q||q.status==='convertida')throw new Error('Cotización ya convertida');return [...await CashCore.stock(tx,lines,recipes),{collection:'quotes',id,update:true,data:{status:'convertida'}}];}});
+        quote.status='convertida';sales.push(...lines);CashCore.applyLocalStock(lines,products,recipes,insumos);AppCache.invalidateBusinessData();renderQuotes();renderAll();showToast('Cotización convertida en venta','success');
+    }catch(e){showToast(e.message,'error');}
 }
 
 function printQuote(id) {
