@@ -1,0 +1,25 @@
+{
+  "functions": {
+    "source": "functions",
+    "predeploy": [
+      "node functions/prepare.cjs"
+    ]
+  },
+  "firestore": {
+    "rules": "security/firestore-cash-pilot.rules"
+  },
+  "emulators": {
+    "firestore": {
+      "port": 8080
+    },
+    "functions": {
+      "port": 5001
+    },
+    "auth": {
+      "port": 9099
+    },
+    "ui": {
+      "enabled": false
+    }
+  }
+}
