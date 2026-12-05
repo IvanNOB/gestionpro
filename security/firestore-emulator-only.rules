@@ -1,0 +1,9 @@
+rules_version = '2';
+service cloud.firestore {
+ match /databases/{database}/documents {
+  match /users/{businessId}/{document=**} {
+   // ONLY the local demo project, never deploy to a real project.
+   allow read,write: if true;
+  }
+ }
+}
