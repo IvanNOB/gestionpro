@@ -877,46 +877,22 @@ async function executeMesaPayment(received, change) {
     const payMethod = selectedPayMethod || 'Efectivo';
 
     const btnPay = document.getElementById('btn-cobrar');
+    if (btnPay?.disabled) return;
     if (btnPay) { btnPay.disabled = true; btnPay.textContent = '⏳ Cobrando...'; }
 
     showToast('💳 Procesando cobro...', 'info');
 
     try {
-        // Registrar cada item (de todas las tandas + lo pendiente) como venta
-        for (const item of allItems) {
-            const sale = {
-                id: generateId(),
-                productId: item.productId,
-                productName: item.name,
-                quantity: item.qty,
-                price: item.price,
-                cost: item.cost || 0,
-                discount: 0,
-                discountAmount: 0,
-                total: item.price * item.qty,
-                profit: (item.price - (item.cost || 0)) * item.qty,
-                client: mesa?.name || '',
-                method: payMethod,
-                notes: 'Pedido de mesa',
-                date: new Date().toISOString(),
-                soldBy: sessionStorage.getItem('activeEmployee') || 'Dueño'
-            };
-            await userCollection('sales').doc(sale.id).set(sale);
-
-            const product = products.find(p => p.id === item.productId);
-            if (product) {
-                product.quantity = Math.max(0, product.quantity - item.qty);
-                await userCollection('products').doc(product.id).set(product);
-            }
-            deductInsumos(item.productId, item.qty);
-        }
-
-        printTableBillTicket(mesa?.name || 'Mesa', allItems, total, payMethod, received, change);
-
-        // Marcar todas las tandas enviadas como completadas (quedan en el historial, no se borran)
-        for (const t of o.tandas) {
-            await userCollection('orders').doc(t.docId).set({ status: 'completed', updatedAt: new Date().toISOString() }, { merge: true });
-        }
+        const mesaId=currentMesaId;
+        const lines=allItems.map(item=>({id:generateId(),productId:item.productId,productName:item.name,quantity:item.qty,price:item.price,cost:item.cost||0,discount:0,discountAmount:0,total:item.price*item.qty,profit:(item.price-(item.cost||0))*item.qty,client:mesa?.name||'',method:payMethod,notes:'Pedido de mesa',date:new Date().toISOString(),soldBy:CashCore.actor()}));
+        const tandas=o.tandas.map(t=>t.docId).filter(Boolean);
+        await CashCore.sales(lines,{prepare:async tx=>{
+            const updates=[];
+            for(const id of tandas){const snap=await tx.get(userCollection('orders').doc(id));if(!snap.exists||snap.data().status==='completed')throw new Error('La tanda ya fue completada; actualiza los pedidos');updates.push({collection:'orders',id,update:true,data:{status:'completed',updatedAt:new Date().toISOString()}});}
+            return [...await CashCore.stock(tx,lines,recipes),...updates];
+        }});
+        CashCore.applyLocalStock(lines,products,recipes,insumos);
+        try{printTableBillTicket(mesa?.name||'Mesa',allItems,total,payMethod,received,change);}catch(e){console.warn('Cobro guardado; no se pudo imprimir',e);}
         delete orders[currentMesaId];
 
         showToast(received != null ? `💰 Cobrado ${formatCurrency(total)} · Cambio: ${formatCurrency(change)}` : `💰 Cobrado ${formatCurrency(total)}`, 'success');
@@ -1197,14 +1173,8 @@ async function executeItemCharge(productId, qtyToPay, payMethod, received, chang
             date: new Date().toISOString(),
             soldBy: sessionStorage.getItem('activeEmployee') || 'Dueño'
         };
-        await userCollection('sales').doc(sale.id).set(sale);
-
-        const product = products.find(p => p.id === item.productId);
-        if (product) {
-            product.quantity = Math.max(0, product.quantity - qtyToPay);
-            await userCollection('products').doc(product.id).set(product);
-        }
-        deductInsumos(item.productId, qtyToPay);
+        await CashCore.sales([sale],{prepare:tx=>CashCore.stock(tx,[sale],recipes)});
+        CashCore.applyLocalStock([sale],products,recipes,insumos);
 
         if (qtyToPay >= item.qty) {
             o.pending = o.pending.filter(i => i.productId !== productId);
