@@ -1,0 +1,6 @@
+# Backend de caja segura (piloto aislado)
+Este backend usa Firebase Functions callable y Admin SDK, con autorización por UID real y membresía por negocio. El rol enviado desde el navegador no se utiliza. El modo individual-v1 requiere un documento de habilitación creado por infraestructura, no por el navegador. El backend protege el arqueo, conciliación, cierre, historial y venta simple con precios del servidor.
+
+No se ha desplegado. No sustituye todavía todos los cobros del cliente actual: falta integrar cuentas individuales y aprovisionamiento, la pantalla de inicio de sesión de empleados, POS/mesas/pedidos/fiados/devoluciones y los restantes módulos que escriben colecciones protegidas. No activar el piloto sobre una cuenta real ni aplicar las reglas de ejemplo a producción. Rotar y revocar las credenciales compartidas antes de autorizar empleados con su propio UID.
+
+Preparar dependencias compartidas: node functions/prepare.cjs. Ejecutar pruebas con configuración firebase.cash-emulator.json y proyecto demo-gestionpro-cash únicamente. La configuración firebase.cash-pilot.json es una propuesta para un proyecto de piloto separado; nunca usar firebase deploy contra el proyecto de clientes con ella sin revisar reglas, índices, autenticación y todas las rutas.
