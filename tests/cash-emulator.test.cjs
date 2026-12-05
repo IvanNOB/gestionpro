@@ -14,7 +14,7 @@ function client(business,label){
  const storage=new Map(),localStorage={getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v)};
  const module={exports:{}},sessionStorage={getItem:k=>k==='activeRole'?'owner':label},currentUser={uid:business};
  new Function('module','db','userCollection','sessionStorage','currentUser','localStorage',src)(module,db,userCollection,sessionStorage,currentUser,localStorage);
- return {C:module.exports,firestore,db,userCollection,close:async()=>{await terminate(firestore);await deleteApp(app);}};
+ return {C:module.exports,business,firestore,db,userCollection,close:async()=>{await terminate(firestore);await deleteApp(app);}};
 }
 function line(id,total=1000){return {id,productName:'Producto de prueba',quantity:1,total,profit:500,method:'Efectivo'};}
 test('two independent clients share one opening, one ledger, and one final close',async()=>{
@@ -52,11 +52,29 @@ test('legacy documents stay unchanged during isolated migration',async()=>{
   // Use actual emulator query for the legacy audit.
   const {getDocsFromServer}=require('firebase/firestore');
   const m={exports:{}};new Function('module',legacy)(m);const legacyApi=m.exports;
-  const original=globalThis.CashLegacy;
-  globalThis.CashLegacy={inspect:async()=>{const [o,c]=await Promise.all([getDocsFromServer(collection(a.firestore,'users',a.business||'unused','cashOpenings')),getDocsFromServer(collection(a.firestore,'users',a.business||'unused','cashCloses'))]);return legacyApi.assess(o.docs.map(d=>d.data()),c.docs.map(d=>d.data()));}};
-  // Core test clients use global CashLegacy; replace query with scoped fixture refs.
-  globalThis.CashLegacy.inspect=async()=>legacyApi.assess([(await a.userCollection('cashOpenings').doc(old.id).get()).data()],[(await a.userCollection('cashCloses').doc(closed.id).get()).data()]);
+  globalThis.CashLegacy={inspect:async()=>{const [o,c]=await Promise.all([getDocsFromServer(collection(a.firestore,'users',a.business,'cashOpenings')),getDocsFromServer(collection(a.firestore,'users',a.business,'cashCloses'))]);return legacyApi.assess(o.docs.map(d=>d.data()),c.docs.map(d=>d.data()));}};
   try{await assert.rejects(a.C.open(0,'todo'));await a.C.acknowledgeLegacy('Conciliación de prueba verificada');const sh=await a.C.open(10000,'noche');assert.equal(sh.amount,10000);
   assert.deepEqual((await a.userCollection('cashOpenings').doc(old.id).get()).data(),old);assert.deepEqual((await a.userCollection('cashCloses').doc(closed.id).get()).data(),closed);}finally{delete globalThis.CashLegacy;}
  }finally{await a.close();}
+});
+
+test('lost acknowledgement after commit is recovered using the real receipt',async()=>{
+ const a=client('lost-ack-'+Date.now(),'a');
+ try{
+  await a.C.open(0,'todo');const original=a.db.runTransaction;
+  a.db.runTransaction=async fn=>{await original(fn);const error=new Error('Simulated lost acknowledgement after actual commit');error.code='unavailable';throw error;};
+  const posted=await a.C.sales([line('lost-ack',5000)]);assert.equal(posted.id,'sale_lost-ack');assert.equal(a.C.pendingOperations().length,0);
+  a.db.runTransaction=original;assert.equal((await a.C.current()).totals.sales,5000);await assert.rejects(a.C.sales([line('lost-ack',5000)]));
+ }finally{await a.close();}
+});
+test('sale concurrent with count cannot be silently left outside the closure',async()=>{
+ const biz='count-race-'+Date.now(),a=client(biz,'a'),b=client(biz,'b');
+ try{
+  const shift=await a.C.open(0,'todo');const s=await a.C.current();
+  const results=await Promise.allSettled([a.C.submitCount(shift.id,{},'',s.version),b.C.sales([line('racing')])]);
+  assert.equal(results.filter(x=>x.status==='fulfilled').length,1);
+  const current=await a.C.current();
+  if(current.status==='review'){assert.equal(current.totals.sales,0);assert.equal((await a.C.finalize(shift.id)).expected,0);}
+  else{assert.equal(current.totals.sales,1000);await a.C.submitCount(shift.id,{1000:1},'',current.version);assert.equal((await a.C.finalize(shift.id)).expected,1000);}
+ }finally{await Promise.all([a.close(),b.close()]);}
 });
