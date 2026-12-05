@@ -7,8 +7,8 @@
 //   - Auto-actualización: skipWaiting + clients.claim inmediato
 // ==========================================
 
-const CACHE_NAME = 'gestionpro-v23';
-const ASSETS_CACHE = 'gestionpro-assets-v23';
+const CACHE_NAME = 'gestionpro-v24';
+const ASSETS_CACHE = 'gestionpro-assets-v24';
 
 // Archivos principales de la app (Network-First)
 const APP_FILES = [
@@ -31,6 +31,7 @@ const APP_FILES = [
     './admin-styles.css',
     './cocina-styles.css',
     './app.js',
+    './cash-legacy.js',
     './cash-core.js',
     './cash-ui.js',
     './cash.css',
