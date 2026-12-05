@@ -15,3 +15,9 @@ Rediseño del módulo existente (caja actual, movimientos, conteo, conciliación
 Ejecutar `node --test tests/cash-core.test.cjs`. Las pruebas usan un doble de Firestore serial; no sustituyen las de concurrencia real, reglas ni E2E. Validar en emulador: dos cajeros, 23:59→00:01, venta POS con descuento, mesa, pago dividido, delivery cancelado, abono y devolución, doble clic, cierre simultáneo, reconteo y comprobante histórico.
 ## Puesta en producción
 Solo después de pruebas y migración verificadas, fusionar y renovar la PWA. La rama de trabajo no modifica la publicación ni los datos de clientes.
+
+## Seguimiento: permisos, legado y diseño
+- El auditor de legado (`cash-legacy.js`) lee aperturas y cierres antiguos sin modificarlos. No deduce que una apertura quedó cerrada por compartir fecha. Requiere que el dueño documente la conciliación antes de la primera apertura V2 cuando existen registros antiguos. La marca se conserva al abrir y cerrar. Esto no sustituye verificar la conciliación real ni impide que un dispositivo antiguo escriba directamente.
+- `security/cash-access.cjs` es un contrato probado de autorización para identidades independientes. Las reglas de ejemplo NO se han desplegado. El cliente actual sigue utilizando autenticación compartida; falta integrar cuentas individuales y operaciones financieras de servidor antes de considerar resueltos los permisos.
+- La vista se refinó con pasos numerados, resumen, conteo/conciliación e historial; `tests/cash-preview.html` emplea exclusivamente datos ficticios y no se conecta a Firebase. El workflow `cash-validation.yml` ejecuta las pruebas y captura pantallas. Su primera ejecución superó lógica y sintaxis; Chromium falló al instalarse en Ubuntu 26.04, por lo cual se fijó Ubuntu 24.04.
+- No fusionar a producción mientras falte la integración de seguridad, la validación con Firebase aislado y la revisión visual efectiva. No se ha modificado ningún dato real.
