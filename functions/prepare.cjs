@@ -1,0 +1,1 @@
+const fs=require('node:fs'),path=require('node:path');const dest=path.join(__dirname,'shared');fs.mkdirSync(dest,{recursive:true});for(const name of ['cash-core.js','cash-legacy.js'])fs.copyFileSync(path.join(__dirname,'..',name),path.join(dest,name));fs.copyFileSync(path.join(__dirname,'../security/cash-access.cjs'),path.join(dest,'cash-access.cjs'));
