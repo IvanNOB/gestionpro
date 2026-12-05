@@ -749,7 +749,8 @@ async function sendOrder() {
         renderMesas();
     } catch (error) {
         console.error('Error enviando pedido:', error);
-        if (error?.code === 'unavailable' || error?.code === 'failed-precondition') {
+        if(error?.code==='cash-unconfirmed'){showToast('Cobro sin confirmación. NO repitas. Abre Caja en el panel y verifica operaciones pendientes.','warning');}
+        else if (error?.code === 'unavailable' || error?.code === 'failed-precondition') {
             showToast('📡 Sin conexión. La tanda se enviará al reconectar.', 'warning');
         } else if (error?.code === 'permission-denied') {
             showToast('❌ Sin permisos. Verifica tu sesión.', 'error');
@@ -761,14 +762,17 @@ async function sendOrder() {
     }
 }
 
+let mesaPaymentBusy=false;
 function payOrder() {
+    if(mesaPaymentBusy)return;
+    const mesaId=currentMesaId;
     const allItems = getMesaAllItems(currentMesaId);
     if (allItems.length === 0) { showToast('No hay pedido para cobrar', 'error'); return; }
     const total = allItems.reduce((s, i) => s + (i.price * i.qty), 0);
     const payMethod = selectedPayMethod || 'Efectivo';
 
     if (payMethod === 'Efectivo') {
-        openCashReceivedModal(total, () => executeMesaPayment());
+        openCashReceivedModal(total,(received,change)=>{if(currentMesaId!==mesaId){showToast('La mesa cambió; verifica el pedido','warning');return;}executeMesaPayment(received,change);});
     } else {
         executeMesaPayment();
     }
@@ -860,6 +864,7 @@ function openCashReceivedModal(total, onConfirm) {
         if (confirmBtn.disabled) return;
         const received = parseFloat(input.value) || 0;
         const change = received - total;
+        confirmBtn.disabled=true;
         close();
         onConfirm(received, change);
     });
@@ -868,6 +873,8 @@ function openCashReceivedModal(total, onConfirm) {
 }
 
 async function executeMesaPayment(received, change) {
+    if(mesaPaymentBusy)return;
+    const mesaId=currentMesaId;
     const o = ensureMesaOrder(currentMesaId);
     const allItems = getMesaAllItems(currentMesaId);
     if (allItems.length === 0) { showToast('No hay pedido para cobrar', 'error'); return; }
@@ -876,16 +883,18 @@ async function executeMesaPayment(received, change) {
     const mesa = mesas.find(m => m.id === currentMesaId);
     const payMethod = selectedPayMethod || 'Efectivo';
 
+    if(payMethod==='Efectivo'&&(!Number.isFinite(received)||received<total)){showToast('Confirma el efectivo recibido; el total del pedido debe coincidir','warning');return;}
+    if(payMethod==='Efectivo')change=received-total;
     const btnPay = document.getElementById('btn-cobrar');
     if (btnPay?.disabled) return;
+    mesaPaymentBusy=true;
     if (btnPay) { btnPay.disabled = true; btnPay.textContent = '⏳ Cobrando...'; }
 
     showToast('💳 Procesando cobro...', 'info');
 
     try {
-        const mesaId=currentMesaId;
         const lines=allItems.map(item=>({id:generateId(),productId:item.productId,productName:item.name,quantity:item.qty,price:item.price,cost:item.cost||0,discount:0,discountAmount:0,total:item.price*item.qty,profit:(item.price-(item.cost||0))*item.qty,client:mesa?.name||'',method:payMethod,notes:'Pedido de mesa',date:new Date().toISOString(),soldBy:CashCore.actor()}));
-        const tandas=o.tandas.map(t=>t.docId).filter(Boolean);
+        const tandas=o.tandas.filter(t=>t.status!=='completed').map(t=>t.docId).filter(Boolean);
         await CashCore.sales(lines,{prepare:async tx=>{
             const updates=[];
             for(const id of tandas){const snap=await tx.get(userCollection('orders').doc(id));if(!snap.exists||snap.data().status==='completed')throw new Error('La tanda ya fue completada; actualiza los pedidos');updates.push({collection:'orders',id,update:true,data:{status:'completed',updatedAt:new Date().toISOString()}});}
@@ -893,7 +902,7 @@ async function executeMesaPayment(received, change) {
         }});
         CashCore.applyLocalStock(lines,products,recipes,insumos);
         try{printTableBillTicket(mesa?.name||'Mesa',allItems,total,payMethod,received,change);}catch(e){console.warn('Cobro guardado; no se pudo imprimir',e);}
-        delete orders[currentMesaId];
+        delete orders[mesaId];
 
         showToast(received != null ? `💰 Cobrado ${formatCurrency(total)} · Cambio: ${formatCurrency(change)}` : `💰 Cobrado ${formatCurrency(total)}`, 'success');
         if (navigator.vibrate) navigator.vibrate([100, 50, 100]);
@@ -908,9 +917,10 @@ async function executeMesaPayment(received, change) {
 
             showToast('❌ Sin permisos para cobrar. Verifica tu sesión.', 'error');
         } else {
-            showToast('⚠️ Error al cobrar. Intenta de nuevo.', 'error');
+            showToast(error.message||'No se pudo confirmar el cobro. Verifica el pedido.','error');
         }
     } finally {
+        mesaPaymentBusy=false;
         if (btnPay) { btnPay.disabled = false; btnPay.innerHTML = '💰 Cobrar'; }
     }
 }
@@ -1147,12 +1157,18 @@ function openChargeItemModal(item, productId) {
 }
 
 async function executeItemCharge(productId, qtyToPay, payMethod, received, change) {
+    if(mesaPaymentBusy)return;
+    const mesaId=currentMesaId;
     const o = orders[currentMesaId];
     if (!o) return;
     const item = o.pending.find(i => i.productId === productId);
     if (!item) return;
 
+    if(!Number.isInteger(qtyToPay)||qtyToPay<1||qtyToPay>item.qty){showToast('Cantidad inválida','error');return;}
     const totalItem = item.price * qtyToPay;
+    if(payMethod==='Efectivo'&&(!Number.isFinite(received)||received<totalItem)){showToast('Confirma el efectivo recibido','warning');return;}
+    if(payMethod==='Efectivo')change=received-totalItem;
+    mesaPaymentBusy=true;
     const mesa = mesas.find(m => m.id === currentMesaId);
 
     try {
@@ -1186,16 +1202,17 @@ async function executeItemCharge(productId, qtyToPay, payMethod, received, chang
         if (navigator.vibrate) navigator.vibrate([50, 30, 50]);
         logLastAction(`Cobro individual: ${item.name} x${qtyToPay}${received != null ? ' · Recibido ' + formatCurrency(received) + ' · Cambio ' + formatCurrency(change) : ''}`);
 
-        if (getMesaAllItems(currentMesaId).length === 0) {
-            delete orders[currentMesaId];
+        if(currentMesaId!==mesaId)return;
+        if (getMesaAllItems(mesaId).length === 0) {
+            delete orders[mesaId];
             showMesas();
         } else {
             renderOrderItems();
         }
     } catch (error) {
         console.error('Error en cobro individual:', error);
-        showToast('⚠️ Error al cobrar. Intenta de nuevo.', 'error');
-    }
+        showToast(error.code==='cash-unconfirmed'?'No repitas el cobro. Verifica operaciones pendientes en Caja.':error.message||'No se confirmó el cobro','error');
+    }finally{mesaPaymentBusy=false;}
 }
 
 // ==========================================
