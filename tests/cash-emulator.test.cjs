@@ -12,9 +12,10 @@ function client(business,label){
  const userCollection=name=>({doc:id=>wrap(id===undefined?doc(collection(firestore,'users',business,name)):doc(firestore,'users',business,name,id))});
  const db={runTransaction:fn=>runTransaction(firestore,tx=>fn({get:async r=>{const d=await tx.get(r.raw);return {exists:d.exists(),data:()=>d.data()};},set:(r,d)=>tx.set(r.raw,d),update:(r,d)=>tx.update(r.raw,d),delete:r=>tx.delete(r.raw)}),{maxAttempts:10})};
  const storage=new Map(),localStorage={getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v)};
- const module={exports:{}},sessionStorage={getItem:k=>k==='activeRole'?'owner':label},currentUser={uid:business};
+ let isOnline=true;const module={exports:{}},sessionStorage={getItem:k=>k==='activeRole'?'owner':label},currentUser={uid:business};
  new Function('module','db','userCollection','sessionStorage','currentUser','localStorage',src)(module,db,userCollection,sessionStorage,currentUser,localStorage);
- return {C:module.exports,business,firestore,db,userCollection,close:async()=>{await terminate(firestore);await deleteApp(app);}};
+ const C=module.exports.createCashCore({db,userCollection,online:()=>isOnline,role:'owner',actor:label});
+ return {C,business,firestore,db,userCollection,setOnline:v=>isOnline=v,close:async()=>{await terminate(firestore);await deleteApp(app);}};
 }
 function line(id,total=1000){return {id,productName:'Producto de prueba',quantity:1,total,profit:500,method:'Efectivo'};}
 test('two independent clients share one opening, one ledger, and one final close',async()=>{
@@ -31,13 +32,13 @@ test('two independent clients share one opening, one ledger, and one final close
   assert.deepEqual(closures[0],closures[1]);assert.equal(closures[0].expected,14000);assert.equal(await a.C.current(),null);
  }finally{await Promise.all([a.close(),b.close()]);}
 });
-test('real emulator rejects offline transactions and supports safe cancellation after reconnect',async()=>{
+test('application blocks detected offline state and reconciles safely with the emulator after reconnect',async()=>{
  const a=client('offline-'+Date.now(),'offline');
  try{
-  const sh=await a.C.open(1000,'todo');await disableNetwork(a.firestore);
+  const sh=await a.C.open(1000,'todo');await disableNetwork(a.firestore);a.setOnline(false);
   await assert.rejects(a.C.sales([line('offline-sale')]));
   assert.equal(a.C.pendingOperations().length,1);
-  await enableNetwork(a.firestore);const pending=await a.C.verifyPending();assert.equal(pending.length,1);assert.equal(pending[0].confirmed,false);
+  await enableNetwork(a.firestore);a.setOnline(true);const pending=await a.C.verifyPending();assert.equal(pending.length,1);assert.equal(pending[0].confirmed,false);
   const cancel=await a.C.cancelPending(pending[0].id,'Verificación física de prueba: no cobrado');assert.equal(cancel.status,'cancelled');assert.equal(a.C.pendingOperations().length,0);
   await assert.rejects(a.C.sales([line('offline-sale')]));assert.equal((await a.C.current()).totals.sales,0);
   await a.C.sales([line('new-sale')]);assert.equal((await a.C.current()).id,sh.id);assert.equal((await a.C.current()).totals.sales,1000);
