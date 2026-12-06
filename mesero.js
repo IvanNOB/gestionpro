@@ -96,6 +96,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 window.location.href = 'turno.html';
                 return;
             }
+            if (window.CashRollout && !await CashRollout.route(user.uid, false, "mesero")) return;
             currentUser = user;
             await loadData();
             document.getElementById('loading-screen').style.display = 'none';

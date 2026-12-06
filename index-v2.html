@@ -1,0 +1,1410 @@
+<!DOCTYPE html>
+<html lang="es" data-theme="light">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Gestión Pro - Tu Negocio Completo</title>
+    <link rel="manifest" href="manifest.json">
+    <meta name="theme-color" content="#2563eb">
+    <meta name="description" content="GestiónPro - Sistema de gestión completo para tu negocio. Inventario, ventas, mesas, cocina.">
+    <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <link rel="apple-touch-icon" href="icons/icon-192.png">
+    <link rel="stylesheet" href="styles.css">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js" defer></script>
+    <!-- Firebase SDK (async para no bloquear render) -->
+    <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-auth-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore-compat.js"></script>
+    <script src="firebase-config.js"></script>
+</head>
+<body>
+    <!-- Loading overlay while checking auth -->
+    <div class="app-loading" id="app-loading" style="display:flex;">
+        <div class="app-loading-content">
+            <div class="app-spinner"></div>
+            <p>Cargando GestiónPro...</p>
+        </div>
+    </div>
+
+    <div class="app-layout">
+        <!-- Barra superior móvil (fuera del sidebar, siempre alcanzable) -->
+        <div class="mobile-topbar" id="mobile-topbar">
+            <button class="mobile-menu-btn" id="mobile-menu-btn" aria-label="Abrir menú">☰</button>
+            <span class="mobile-topbar-title">📦 GestiónPro</span>
+        </div>
+
+        <!-- Sidebar / Navegación -->
+        <nav class="sidebar" id="sidebar">
+            <div class="sidebar-header">
+                <h1>📦 GestiónPro</h1>
+                <button class="sidebar-toggle" id="sidebar-toggle" aria-label="Cerrar menú">✕</button>
+            </div>
+            <div id="sidebar-slogan" style="display:none;padding:0 20px 8px;font-size:0.75rem;color:#94a3b8;"></div>
+            <div class="user-info-bar">
+                <span class="user-display" id="user-display">Usuario</span>
+                <span id="active-shift-badge" style="font-size:0.7rem;background:rgba(99,102,241,0.15);color:#818cf8;padding:3px 8px;border-radius:6px;display:none;"></span>
+                <button onclick="openTurno()" title="Cambiar turno" style="background:rgba(255,255,255,0.08);border:none;border-radius:8px;padding:6px 10px;cursor:pointer;font-size:1rem;">👥</button>
+                <button class="btn-logout" id="btn-logout" title="Cerrar sesión" aria-label="Cerrar sesión">🚪</button>
+            </div>
+            <ul class="nav-menu">
+                <li class="nav-section-label">Inicio</li>
+                <li><a href="#" class="nav-link active" data-section="dashboard">📊 Dashboard</a></li>
+                <li><a href="#" class="nav-link" data-section="alerts">🔔 Alertas</a></li>
+                
+                <li class="nav-section-label">Ventas</li>
+                <li><a href="#" class="nav-link" data-section="sales">💰 Registrar Venta</a></li>
+                <li><a href="#" class="nav-link" data-section="pos">⚡ POS Rápido</a></li>
+                <li><a href="#" class="nav-link" data-section="cashclose">🧾 Cierre de Caja</a></li>
+                
+                <li class="nav-section-label">Operaciones</li>
+                <li><a href="#" class="nav-link" data-section="mesas">🪑 Mesas y Pedidos</a></li>
+                <li><a href="#" class="nav-link" data-section="delivery">🛍️ Para Llevar</a></li>
+                <li><a href="#" class="nav-link" data-section="debts">📋 Fiados</a></li>
+                <li><a href="#" class="nav-link" data-section="appointments">📅 Citas</a></li>
+                
+                <li class="nav-section-label">Inventario</li>
+                <li><a href="#" class="nav-link" data-section="inventory">📦 Productos</a></li>
+                <li><a href="#" class="nav-link" data-section="insumos">🧂 Insumos</a></li>
+                <li><a href="#" class="nav-link" data-section="recipes">📝 Recetas</a></li>
+                
+                <li class="nav-section-label">Personas</li>
+                <li><a href="#" class="nav-link" data-section="clients">👥 Clientes</a></li>
+                <li><a href="#" class="nav-link" data-section="suppliers">🚚 Proveedores</a></li>
+                <li><a href="#" class="nav-link" data-section="expenses">💸 Gastos</a></li>
+                
+                <li class="nav-section-label">Análisis</li>
+                <li><a href="#" class="nav-link" data-section="reports">📈 Reportes</a></li>
+                <li><a href="#" class="nav-link" data-section="calculator">🧮 Calculadora</a></li>
+                <li><a href="#" class="nav-link" data-section="history">📜 Historial</a></li>
+                
+                <li class="nav-section-label">Sistema</li>
+                <li><a href="#" class="nav-link" data-section="settings">⚙️ Ajustes</a></li>
+            </ul>
+            <div class="sidebar-footer">
+                <button class="btn-theme" id="btn-theme" title="Cambiar tema">🌙 Modo Oscuro</button>
+            </div>
+        </nav>
+
+        <!-- Contenido Principal -->
+        <main class="main-content">
+            <!-- ALERTAS FLOTANTES -->
+            <div class="alerts-bar" id="alerts-bar" style="display:none;"></div>
+
+            <!-- ======================== DASHBOARD ======================== -->
+            <section class="page active" id="page-dashboard">
+                <div class="page-header">
+                    <div>
+                        <h2 style="margin-bottom:2px;">Inicio</h2>
+                        <p style="font-size:0.78rem;color:var(--text-muted);margin:0;" id="sidebar-business-subtitle">Panel de control de tu negocio</p>
+                    </div>
+                    <span class="date-display" id="current-date"></span>
+                </div>
+                <div id="branch-selector" style="display:none;margin-bottom:16px;"></div>
+                <div class="dash-shortcuts-row">
+                    <div class="dash-shortcut" onclick="document.querySelector('[data-section=pos]').click()"><div class="dash-shortcut-icon">⚡</div><span>Rapido POS</span></div>
+                    <div class="dash-shortcut" onclick="document.querySelector('[data-section=sales]').click()"><div class="dash-shortcut-icon">🧾</div><span>Vender</span></div>
+                    <div class="dash-shortcut" onclick="document.querySelector('[data-section=cashclose]').click()"><div class="dash-shortcut-icon">💲</div><span>Cierre Caja</span></div>
+                    <div class="dash-shortcut" onclick="document.querySelector('[data-section=inventory]').click()"><div class="dash-shortcut-icon">📦</div><span>Inventario</span></div>
+                    <div class="dash-shortcut" onclick="document.querySelector('[data-section=debts]').click()"><div class="dash-shortcut-icon">📋</div><span>Fiados</span></div>
+                    <div class="dash-shortcut" onclick="document.querySelector('[data-section=reports]').click()"><div class="dash-shortcut-icon">📈</div><span>Reportes</span></div>
+                    <div class="dash-shortcut" onclick="document.querySelector('[data-section=settings]').click()"><div class="dash-shortcut-icon">⚙️</div><span>Ajustes</span></div>
+                    <div class="dash-shortcut" onclick="openCocina()"><div class="dash-shortcut-icon">👨‍🍳</div><span>Cocina</span></div>
+                </div>
+                <div class="dash-kpi-hero">
+                    <div class="dash-kpi-card dash-kpi-blue"><div class="dash-kpi-label">VENTAS DE HOY</div><div class="dash-kpi-value" id="dash-sales-today">$0</div><div class="dash-kpi-sub">Actualizado en tiempo real</div></div>
+                    <div class="dash-kpi-card dash-kpi-green"><div class="dash-kpi-label">GANANCIA NETA HOY (MARGEN ESTIMADO)</div><div class="dash-kpi-value" id="dash-net-profit">$0</div><div class="dash-kpi-sub">Incluye gastos y egresos del dia</div></div>
+                </div>
+                <div class="dash-kpi-row">
+                    <div class="dash-kpi-sm"><div class="dash-kpi-sm-label">VENTAS MES</div><div class="dash-kpi-sm-value" id="dash-sales-month">$0</div><div class="dash-kpi-sm-sub">Facturado</div></div>
+                    <div class="dash-kpi-sm"><div class="dash-kpi-sm-label">GASTOS MES</div><div class="dash-kpi-sm-value" id="dash-expenses-month">$0</div><div class="dash-kpi-sm-sub">Registrados</div></div>
+                    <div class="dash-kpi-sm"><div class="dash-kpi-sm-label">INVERSION STOCK</div><div class="dash-kpi-sm-value" id="dash-investment">$0</div><div class="dash-kpi-sm-sub">En inventario</div></div>
+                    <div class="dash-kpi-sm"><div class="dash-kpi-sm-label">GANANCIA POTENCIAL</div><div class="dash-kpi-sm-value" id="dash-profit">$0</div><div class="dash-kpi-sm-sub">Si vendes todo</div></div>
+                </div>
+                <div class="dash-row-2">
+                    <div class="card" id="goal-progress-card"><h3>🎯 Meta de Ventas de Julio</h3><div class="goal-bar-bg" style="margin-bottom:8px;"><div class="goal-bar-fill" id="goal-bar"></div></div><div class="goal-header"><span>Logrado: <strong id="goal-current">$0</strong></span><span>Meta: <strong id="goal-target">$0</strong></span></div><span class="goal-pct" id="goal-pct" style="display:none;">0%</span><p class="goal-message" id="goal-message"></p></div>
+                    <div class="card"><h3>📦 Estado del Inventario</h3><div style="display:flex;align-items:center;gap:16px;margin-bottom:12px;"><div style="flex:1;"><div style="font-size:2rem;font-weight:800;color:var(--text);" id="dash-total-stock">0</div><div style="font-size:0.75rem;color:var(--text-light);">productos totales en bodega</div></div><div style="display:flex;gap:12px;"><div style="text-align:center;padding:10px 14px;background:var(--danger-light);border-radius:10px;"><div style="font-size:1.2rem;font-weight:800;color:var(--danger);" id="dash-stock-critical">0</div><div style="font-size:0.6rem;color:var(--danger);font-weight:600;">AGOTADOS</div></div><div style="text-align:center;padding:10px 14px;background:var(--warning-light);border-radius:10px;"><div style="font-size:1.2rem;font-weight:800;color:var(--warning);" id="dash-stock-low">0</div><div style="font-size:0.6rem;color:var(--warning);font-weight:600;">EN ALERTA</div></div></div></div><div style="font-size:0.75rem;color:var(--text-muted);"><span id="dash-total-products">0</span> productos registrados</div></div>
+                </div>
+                <div class="dashboard-section-title">🧠 INTELIGENCIA Y RECOMENDACIONES</div>
+                <div class="dash-intel-grid">
+                    <div class="card dash-intel-card"><h3>🔓 Apertura de Caja</h3><div id="cash-opening-info"><p style="color:var(--text-light);font-size:0.82rem;">Carga la informacion</p></div></div>
+                    <div class="card dash-intel-card" style="border-left:3px solid var(--warning);"><h3>🔮 Prediccion de Stock</h3><div id="stock-predictions"><p style="color:var(--text-light);font-size:0.82rem;">Analizando tendencias...</p></div></div>
+                    <div class="card dash-intel-card"><h3>📅 Vencimientos y Lotes</h3><div id="expiration-alerts"><p style="color:var(--text-light);font-size:0.82rem;">Sin alertas</p></div></div>
+                </div>
+                <div class="dash-row-2">
+                    <div class="card"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;"><h3 style="margin:0;">📡 Monitor en Vivo</h3><span style="font-size:0.68rem;background:var(--success-light);color:var(--success);padding:3px 8px;border-radius:6px;font-weight:600;" id="dash-live-count">0 Pedidos</span></div><div id="pending-orders-list"><p class="empty-message" style="display:block;">No hay pedidos pendientes ✅</p></div><div style="display:flex;gap:8px;margin-top:14px;"><button class="btn btn-sm btn-primary" onclick="openMesero()">Nuevo Pedido Mesa</button><button class="btn btn-sm btn-outline" onclick="openCocina()">Ver Entregas</button></div></div>
+                    <div class="card"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;"><h3 style="margin:0;">📊 Graficas de Rendimiento</h3></div><canvas id="chart-sales-week" style="max-height:200px;"></canvas></div>
+                </div>
+                <div class="card" style="margin-top:16px;"><h3>🏆 Ranking de Productos</h3><canvas id="chart-all-products-ranking" style="max-height:260px;"></canvas></div>
+                <div class="dash-row-2" style="margin-top:16px;"><div class="card"><h3>🍩 Categorias</h3><canvas id="chart-categories" style="max-height:200px;"></canvas></div><div class="card"><h3>🏅 Top Vendidos</h3><canvas id="chart-top-products" style="max-height:200px;"></canvas></div></div>
+                <div style="display:none;"><canvas id="chart-profit-category"></canvas></div>
+                <div class="card" style="margin-top:16px;" id="month-comparison-card"><h3>📊 vs Mes Anterior</h3><div id="month-comparison"></div></div>
+                <div style="display:none;"><div id="pos-cart"></div><span id="pos-total">$0</span><select id="pos-method"><option value="Efectivo">Efectivo</option></select><button id="btn-scan-barcode"></button><div id="debts-list"></div><span id="debts-total">$0</span><div id="appointments-list"></div><div id="delivery-orders-list"></div><div id="combos-list"></div><div id="quotes-list"></div><div id="purchase-lots-list"></div><div id="returns-list"></div><div id="branches-list"></div><div id="pending-orders-card"></div></div>
+            </section>
+
+            <!-- ======================== INVENTARIO ======================== -->
+            <section class="page" id="page-inventory">
+                <div class="page-header">
+                    <h2>📋 Inventario</h2>
+                    <div class="header-actions">
+                        <button class="btn btn-sm btn-success" id="btn-export-csv">📥 Exportar CSV</button>
+                        <button class="btn btn-sm btn-outline" id="btn-import-csv">📤 Importar CSV</button>
+                        <input type="file" id="file-import" accept=".csv" style="display:none;">
+                    </div>
+                </div>
+
+                <!-- Formulario -->
+                <div class="card">
+                    <h3 id="form-title">➕ Agregar Producto</h3>
+                    <form id="product-form" autocomplete="off">
+                        <div class="form-grid">
+                            <div class="form-group">
+                                <label for="product-name">Nombre del Producto</label>
+                                <input type="text" id="product-name" placeholder="Ej: Camiseta básica" required autocomplete="off">
+                            </div>
+                            <div class="form-group">
+                                <label for="product-category">Categoría</label>
+                                <select id="product-category" required>
+                                    <option value="">Seleccionar...</option>
+                                    <option value="Platos Fuertes">🍖 Platos Fuertes</option>
+                                    <option value="Entradas">🥗 Entradas</option>
+                                    <option value="Bebidas">🥤 Bebidas</option>
+                                    <option value="Postres">🍰 Postres</option>
+                                    <option value="Desayunos">🍳 Desayunos</option>
+                                    <option value="Snacks">🍿 Snacks</option>
+                                    <option value="Cafetería">☕ Cafetería</option>
+                                    <option value="Alimentos">🍔 Alimentos</option>
+                                    <option value="Ropa">👕 Ropa</option>
+                                    <option value="Electrónica">📱 Electrónica</option>
+                                    <option value="Hogar">🏠 Hogar</option>
+                                    <option value="Belleza">💄 Belleza</option>
+                                    <option value="Accesorios">💍 Accesorios</option>
+                                    <option value="Otro">📦 Otro</option>
+                                    <option value="__custom__">✏️ Escribir otra...</option>
+                                </select>
+                                <input type="text" id="product-category-custom" placeholder="Escribe tu categoría..." autocomplete="off" style="display:none;margin-top:8px;">
+                                <small>Si no ves tu categoría, selecciona "Escribir otra"</small>
+                            </div>
+                            <div class="form-group">
+                                <label for="product-quantity">Cantidad en Stock</label>
+                                <input type="number" id="product-quantity" min="0" placeholder="0" required>
+                            </div>
+                            <div class="form-group">
+                                <label for="product-cost">Costo Unitario ($)</label>
+                                <input type="number" id="product-cost" min="0" step="0.01" placeholder="0.00" required>
+                            </div>
+                            <div class="form-group">
+                                <label for="profit-margin">Margen de Ganancia (%)</label>
+                                <input type="number" id="profit-margin" min="0" max="500" value="30" placeholder="30">
+                                <small>Para precio sugerido</small>
+                            </div>
+                            <div class="form-group">
+                                <label for="product-price">Precio al Público ($)</label>
+                                <input type="number" id="product-price" min="0" step="0.01" placeholder="Auto-calculado">
+                                <small>Vacío = precio sugerido</small>
+                            </div>
+                            <div class="form-group">
+                                <label for="product-min-stock">Stock Mínimo</label>
+                                <input type="number" id="product-min-stock" min="0" value="5" placeholder="5">
+                                <small>Alerta cuando baje de este número</small>
+                            </div>
+                            <div class="form-group">
+                                <label for="product-supplier">Proveedor</label>
+                                <input type="text" id="product-supplier" placeholder="Ej: Distribuidora X" autocomplete="off">
+                            </div>
+                            <div class="form-group">
+                                <label for="product-description">Descripción (para menú digital)</label>
+                                <input type="text" id="product-description" placeholder="Ej: Con queso, tomate y albahaca" autocomplete="off">
+                                <small>Se muestra en el menú QR</small>
+                            </div>
+                            <div class="form-group">
+                                <label for="product-image">📷 Foto del producto</label>
+                                <div style="display:flex;gap:10px;align-items:center;">
+                                    <label for="product-image-file" style="padding:10px 16px;background:var(--primary);color:white;border-radius:8px;cursor:pointer;font-size:0.85rem;font-weight:600;white-space:nowrap;">📷 Seleccionar foto</label>
+                                    <input type="file" id="product-image-file" accept="image/*" style="display:none;">
+                                    <span id="product-image-filename" style="font-size:0.8rem;color:var(--text-light);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Sin imagen</span>
+                                </div>
+                                <div id="product-image-preview" style="display:none;margin-top:10px;">
+                                    <img id="product-image-preview-img" style="width:80px;height:80px;object-fit:cover;border-radius:10px;border:2px solid var(--border);">
+                                    <button type="button" onclick="removeProductImage()" style="margin-left:8px;background:var(--danger);color:white;border:none;padding:4px 10px;border-radius:6px;font-size:0.75rem;cursor:pointer;">✕ Quitar</button>
+                                </div>
+                                <input type="hidden" id="product-image" value="">
+                                <small>Se sube automáticamente al seleccionar</small>
+                            </div>
+                        </div>
+
+                        <!-- Precio sugerido -->
+                        <div class="suggested-price-box" id="suggested-price-box" style="display:none;">
+                            <span class="label">💡 Precio Sugerido:</span>
+                            <span class="value" id="suggested-price-value">$0.00</span>
+                            <button type="button" class="btn-use-suggested" id="btn-use-suggested">Usar este precio</button>
+                        </div>
+
+                        <div class="form-actions">
+                            <button type="submit" class="btn btn-primary" id="btn-submit">Agregar Producto</button>
+                            <button type="button" class="btn btn-secondary" id="btn-cancel" style="display:none;">Cancelar</button>
+                        </div>
+                    </form>
+                </div>
+
+                <!-- Filtros -->
+                <div class="card filters-card">
+                    <div class="filters-row">
+                        <div class="search-box">
+                            <input type="text" id="search-input" placeholder="🔍 Buscar producto o categoría...">
+                        </div>
+                        <select id="filter-category" class="filter-select">
+                            <option value="">Todas las categorías</option>
+                        </select>
+                        <select id="filter-stock" class="filter-select">
+                            <option value="">Todo el stock</option>
+                            <option value="low">⚠️ Stock bajo</option>
+                            <option value="out">❌ Sin stock</option>
+                            <option value="ok">✅ Stock normal</option>
+                        </select>
+                        <select id="sort-by" class="filter-select">
+                            <option value="name">Ordenar: Nombre</option>
+                            <option value="price-asc">Precio: Menor a Mayor</option>
+                            <option value="price-desc">Precio: Mayor a Menor</option>
+                            <option value="stock-asc">Stock: Menor a Mayor</option>
+                            <option value="margin-desc">Margen: Mayor a Menor</option>
+                            <option value="recent">Más recientes</option>
+                        </select>
+                    </div>
+                </div>
+
+                <!-- Tabla -->
+                <div class="card">
+                    <div class="table-container">
+                        <table id="inventory-table">
+                            <thead>
+                                <tr>
+                                    <th>Producto</th>
+                                    <th>Categoría</th>
+                                    <th>Stock</th>
+                                    <th>Costo</th>
+                                    <th>Precio</th>
+                                    <th>Sugerido</th>
+                                    <th>Ganancia</th>
+                                    <th>Margen</th>
+                                    <th>Acciones</th>
+                                </tr>
+                            </thead>
+                            <tbody id="inventory-body"></tbody>
+                        </table>
+                    </div>
+                    <p class="empty-message" id="empty-message">No hay productos. ¡Agrega el primero!</p>
+                </div>
+            </section>
+
+            <!-- ======================== VENTAS ======================== -->
+            <section class="page" id="page-sales">
+                <div class="page-header">
+                    <h2>💰 Registrar Venta</h2>
+                    <button class="btn btn-sm btn-success" id="btn-export-sales">📥 Exportar Ventas</button>
+                </div>
+
+                <div class="card">
+                    <h3>🛒 Nueva Venta</h3>
+                    <form id="sale-form" autocomplete="off">
+                        <div class="form-grid">
+                            <div class="form-group">
+                                <label for="sale-product">Producto</label>
+                                <select id="sale-product" required>
+                                    <option value="">Seleccionar producto...</option>
+                                </select>
+                            </div>
+                            <div class="form-group">
+                                <label for="sale-quantity">Cantidad</label>
+                                <input type="number" id="sale-quantity" min="1" value="1" required>
+                            </div>
+                            <div class="form-group">
+                                <label for="sale-price">Precio de Venta ($)</label>
+                                <input type="number" id="sale-price" min="0" step="0.01" placeholder="Precio registrado">
+                                <small>Vacío = precio guardado del producto</small>
+                            </div>
+                            <div class="form-group">
+                                <label for="sale-discount">Descuento (%)</label>
+                                <input type="number" id="sale-discount" min="0" max="100" value="0" placeholder="0">
+                                <small>Descuento aplicado a esta venta</small>
+                            </div>
+                            <div class="form-group">
+                                <label for="sale-client">Cliente (opcional)</label>
+                                <input type="text" id="sale-client" list="clients-datalist" placeholder="Nombre del cliente" autocomplete="off">
+                                <datalist id="clients-datalist"></datalist>
+                            </div>
+                            <div class="form-group">
+                                <label for="sale-method">Método de Pago</label>
+                                <select id="sale-method">
+                                    <option value="Efectivo">💵 Efectivo</option>
+                                    <option value="Tarjeta">💳 Tarjeta</option>
+                                    <option value="Transferencia">🏦 Transferencia</option>
+                                </select>
+                            </div>
+                            <div class="form-group">
+                                <label for="sale-notes">Notas</label>
+                                <input type="text" id="sale-notes" placeholder="Comentarios opcionales" autocomplete="off">
+                            </div>
+                        </div>
+
+                        <div class="sale-summary" id="sale-summary" style="display:none;">
+                            <div class="summary-row" id="sale-discount-row" style="display:none;"><span>Descuento:</span><span id="sale-discount-amount">- $0</span></div>
+                            <div class="summary-row"><span>Total:</span><span id="sale-subtotal">$0</span></div>
+                            <div class="summary-row"><span>Ganancia:</span><span id="sale-profit-preview" class="profit-positive">$0</span></div>
+                        </div>
+
+                        <div class="form-actions">
+                            <button type="submit" class="btn btn-primary">💰 Registrar Venta</button>
+                        </div>
+                    </form>
+                </div>
+
+                <!-- Historial de ventas recientes -->
+                <div class="card">
+                    <h3>📋 Ventas Recientes</h3>
+                    <div class="sales-filters">
+                        <input type="text" id="sales-search" placeholder="🔍 Buscar producto o cliente..." style="padding:9px 14px;border:1px solid var(--border);border-radius:var(--radius-sm);font-size:0.85rem;background:var(--card-bg);color:var(--text);width:200px;" autocomplete="off">
+                        <input type="date" id="sales-date-from" class="filter-select">
+                        <input type="date" id="sales-date-to" class="filter-select">
+                        <button class="btn btn-sm btn-outline" id="btn-filter-sales">Filtrar</button>
+                    </div>
+                    <div class="table-container">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>Fecha</th>
+                                    <th>Producto</th>
+                                    <th>Cant.</th>
+                                    <th>Precio</th>
+                                    <th>Total</th>
+                                    <th>Ganancia</th>
+                                    <th>Pago</th>
+                                    <th>Cliente</th>
+                                    <th>Vendió</th>
+                                    <th>Acción</th>
+                                </tr>
+                            </thead>
+                            <tbody id="sales-body"></tbody>
+                        </table>
+                    </div>
+                    <p class="empty-message" id="empty-sales">No hay ventas registradas aún.</p>
+                </div>
+            </section>
+
+            <!-- ======================== MESAS ======================== -->
+            <section class="page" id="page-mesas">
+                <div class="page-header">
+                    <h2>🪑 Gestión de Mesas</h2>
+                    <div class="header-actions">
+                        <button class="btn btn-sm btn-success" onclick="openCocina()">👨‍🍳 Pantalla Cocina</button>
+                        <button class="btn btn-sm btn-primary" onclick="openMesero()">📱 Modo Mesero</button>
+                        <button class="btn btn-sm btn-outline" onclick="openTurno()">👥 Cambiar Turno</button>
+                    </div>
+                </div>
+
+                <div class="card" id="mesa-form-card" style="display:none;">
+                    <h3>➕ Agregar Mesa</h3>
+                    <form id="mesa-form">
+                        <div class="form-grid">
+                            <div class="form-group">
+                                <label for="mesa-name">Nombre de la Mesa</label>
+                                <input type="text" id="mesa-name" placeholder="Ej: Mesa 7, Terraza 1, Barra" required>
+                            </div>
+                            <div class="form-group">
+                                <label for="mesa-capacity">Capacidad (personas)</label>
+                                <input type="number" id="mesa-capacity" min="1" value="4" placeholder="4">
+                            </div>
+                            <div class="form-group">
+                                <label for="mesa-shape">Forma de la Mesa</label>
+                                <select id="mesa-shape">
+                                    <option value="auto">Automática (según capacidad)</option>
+                                    <option value="round">Redonda</option>
+                                    <option value="square">Cuadrada</option>
+                                    <option value="rect">Rectangular</option>
+                                </select>
+                                <small>Define cómo se ve en el plano visual</small>
+                            </div>
+                        </div>
+                        <div class="form-actions">
+                            <button type="submit" class="btn btn-primary" id="btn-mesa-submit">Agregar Mesa</button>
+                            <button type="button" class="btn btn-secondary" id="btn-cancel-mesa" style="display:none;">Cancelar</button>
+                        </div>
+                    </form>
+                </div>
+
+                <div class="card">
+                    <h3>📱 Acceso para Empleados</h3>
+                    <p class="card-description">Comparte el link de turno con tus empleados. Ellos inician sesión con la cuenta del negocio y seleccionan su perfil con PIN.</p>
+                    <div class="mesero-link-box">
+                        <input type="text" id="mesero-link" readonly value="" style="flex:1;padding:10px;border:1px solid var(--border);border-radius:8px;font-size:0.9rem;">
+                        <button class="btn btn-sm btn-outline" onclick="copyMeseroLink()">📋 Copiar</button>
+                    </div>
+                    <small style="color:var(--text-light);">Los empleados deben iniciar sesión con la cuenta del negocio y luego seleccionar su turno con PIN.</small>
+                </div>
+
+                <div class="card">
+                    <h3>📲 Menú Digital + Código QR</h3>
+                    <p class="card-description">Tus clientes escanean el QR y ven tu menú con precios en su celular. No necesitan registrarse ni descargar nada.</p>
+                    <div class="mesero-link-box">
+                        <input type="text" id="menu-link" readonly value="" style="flex:1;padding:10px;border:1px solid var(--border);border-radius:8px;font-size:0.9rem;">
+                        <button class="btn btn-sm btn-outline" onclick="copyMenuLink()">📋 Copiar</button>
+                    </div>
+                    <div style="text-align:center;margin-top:16px;">
+                        <img id="menu-qr" src="" style="width:200px;height:200px;border:2px solid var(--border);border-radius:12px;">
+                        <p style="margin-top:8px;color:var(--text-light);font-size:0.8rem;">Escanea o imprime este código QR</p>
+                        <button class="btn btn-sm btn-success" onclick="printQR()" style="margin-top:8px;">🖨️ Imprimir QR</button>
+                    </div>
+                </div>
+
+                <div class="card">
+                    <h3>🗺️ Plano del Local — Arrastra las mesas para posicionarlas</h3>
+                    <p class="card-description">Hacé clic en una mesa y arrastrala donde quieras. El plano se guarda automáticamente. Hacé doble clic para editar forma y capacidad.</p>
+                    <div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap;">
+                        <button class="btn btn-sm btn-primary" id="btn-add-mesa-fp" onclick="addMesaToFloorPlan()">➕ Agregar Mesa</button>
+                        <button class="btn btn-sm btn-outline" onclick="resetFloorPlanLayout()">🔄 Auto-ordenar</button>
+                        <span style="font-size:0.75rem;color:var(--text-muted);display:flex;align-items:center;gap:4px;">💡 Doble clic = editar | Arrastrar = mover</span>
+                    </div>
+                    <div class="floor-plan-container" id="floor-plan-container">
+                        <div class="floor-plan-canvas" id="floor-plan-canvas">
+                            <!-- Mesas se renderizan aquí dinámicamente -->
+                        </div>
+                    </div>
+                    <p class="empty-message" id="empty-mesas" style="display:none;">No hay mesas. Agrega la primera.</p>
+                </div>
+            </section>
+
+            <!-- ======================== CIERRE DE CAJA ======================== -->
+            <section class="page" id="page-cashclose">
+                <div id="cashclose-container"></div>
+            </section>
+
+            <!-- ======================== CLIENTES ======================== -->
+            <section class="page" id="page-clients">
+                <div class="page-header">
+                    <h2>👥 Clientes</h2>
+                </div>
+                <div class="card">
+                    <h3>➕ Agregar Cliente</h3>
+                    <form id="client-form" autocomplete="off">
+                        <div class="form-grid">
+                            <div class="form-group">
+                                <label for="client-name">Nombre</label>
+                                <input type="text" id="client-name" placeholder="Ej: María González" required autocomplete="off">
+                            </div>
+                            <div class="form-group">
+                                <label for="client-phone">Teléfono</label>
+                                <input type="text" id="client-phone" placeholder="Ej: 300 123 4567">
+                            </div>
+                            <div class="form-group">
+                                <label for="client-email">Correo</label>
+                                <input type="email" id="client-email" placeholder="cliente@correo.com">
+                            </div>
+                            <div class="form-group">
+                                <label for="client-notes">Notas</label>
+                                <input type="text" id="client-notes" placeholder="Cliente frecuente, etc.">
+                            </div>
+                        </div>
+                        <div class="form-actions">
+                            <button type="submit" class="btn btn-primary" id="btn-client-submit">Agregar Cliente</button>
+                            <button type="button" class="btn btn-secondary" id="btn-cancel-client" style="display:none;">Cancelar</button>
+                        </div>
+                    </form>
+                </div>
+                <div class="card filters-card">
+                    <div class="search-box">
+                        <input type="text" id="client-search" placeholder="🔍 Buscar cliente...">
+                    </div>
+                </div>
+                <div class="card">
+                    <div class="table-container">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>Nombre</th>
+                                    <th>Teléfono</th>
+                                    <th>Correo</th>
+                                    <th>Compras</th>
+                                    <th>Total Gastado</th>
+                                    <th>Acciones</th>
+                                </tr>
+                            </thead>
+                            <tbody id="clients-body"></tbody>
+                        </table>
+                    </div>
+                    <p class="empty-message" id="empty-clients">No hay clientes registrados aún.</p>
+                </div>
+            </section>
+
+            <!-- ======================== PROVEEDORES ======================== -->
+            <section class="page" id="page-suppliers">
+                <div class="page-header">
+                    <h2>🚚 Proveedores</h2>
+                </div>
+                <div class="card">
+                    <h3>➕ Agregar Proveedor</h3>
+                    <form id="supplier-form" autocomplete="off">
+                        <div class="form-grid">
+                            <div class="form-group">
+                                <label for="supplier-name">Nombre / Empresa</label>
+                                <input type="text" id="supplier-name" placeholder="Ej: Distribuidora XYZ" required autocomplete="off">
+                            </div>
+                            <div class="form-group">
+                                <label for="supplier-contact">Persona de Contacto</label>
+                                <input type="text" id="supplier-contact" placeholder="Ej: Juan Pérez" autocomplete="off">
+                            </div>
+                            <div class="form-group">
+                                <label for="supplier-phone">Teléfono</label>
+                                <input type="text" id="supplier-phone" placeholder="Ej: 310 987 6543">
+                            </div>
+                            <div class="form-group">
+                                <label for="supplier-products">Productos que Surte</label>
+                                <input type="text" id="supplier-products" placeholder="Ej: Bebidas, snacks">
+                            </div>
+                        </div>
+                        <div class="form-actions">
+                            <button type="submit" class="btn btn-primary" id="btn-supplier-submit">Agregar Proveedor</button>
+                            <button type="button" class="btn btn-secondary" id="btn-cancel-supplier" style="display:none;">Cancelar</button>
+                        </div>
+                    </form>
+                </div>
+                <div class="card filters-card">
+                    <div class="search-box">
+                        <input type="text" id="supplier-search" placeholder="🔍 Buscar proveedor...">
+                    </div>
+                </div>
+                <div class="card">
+                    <div class="table-container">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>Nombre</th>
+                                    <th>Contacto</th>
+                                    <th>Teléfono</th>
+                                    <th>Productos</th>
+                                    <th>Acciones</th>
+                                </tr>
+                            </thead>
+                            <tbody id="suppliers-body"></tbody>
+                        </table>
+                    </div>
+                    <p class="empty-message" id="empty-suppliers">No hay proveedores registrados aún.</p>
+                </div>
+            </section>
+
+            <!-- ======================== GASTOS ======================== -->
+            <section class="page" id="page-expenses">
+                <div class="page-header">
+                    <h2>💸 Gastos del Negocio</h2>
+                </div>
+                <div class="stats-grid">
+                    <div class="stat-card">
+                        <div class="stat-icon">📅</div>
+                        <div class="stat-info">
+                            <span class="stat-value" id="expenses-month-total">$0</span>
+                            <span class="stat-label">Gastos del Mes</span>
+                        </div>
+                    </div>
+                    <div class="stat-card">
+                        <div class="stat-icon">💸</div>
+                        <div class="stat-info">
+                            <span class="stat-value" id="expenses-all-total">$0</span>
+                            <span class="stat-label">Gastos Totales</span>
+                        </div>
+                    </div>
+                </div>
+                <div class="card">
+                    <h3>➕ Registrar Gasto</h3>
+                    <form id="expense-form" autocomplete="off">
+                        <div class="form-grid">
+                            <div class="form-group">
+                                <label for="expense-concept">Concepto</label>
+                                <input type="text" id="expense-concept" placeholder="Ej: Pago de arriendo" required autocomplete="off">
+                            </div>
+                            <div class="form-group">
+                                <label for="expense-category">Categoría</label>
+                                <select id="expense-category">
+                                    <option value="Arriendo">🏠 Arriendo</option>
+                                    <option value="Servicios">💡 Servicios (luz, agua, internet)</option>
+                                    <option value="Sueldos">👷 Sueldos</option>
+                                    <option value="Transporte">🚗 Transporte</option>
+                                    <option value="Marketing">📣 Marketing/Publicidad</option>
+                                    <option value="Insumos">📦 Insumos</option>
+                                    <option value="Impuestos">🏛️ Impuestos</option>
+                                    <option value="Otro">📋 Otro</option>
+                                </select>
+                            </div>
+                            <div class="form-group">
+                                <label for="expense-amount">Monto ($)</label>
+                                <input type="number" id="expense-amount" min="0" step="0.01" placeholder="0" required>
+                            </div>
+                            <div class="form-group">
+                                <label for="expense-date">Fecha</label>
+                                <input type="date" id="expense-date">
+                                <label for="expense-method">Método de pago</label><select id="expense-method"><option>Efectivo</option><option>Transferencia</option><option>Tarjeta</option></select>
+                            </div>
+                        </div>
+                        <div class="form-actions">
+                            <button type="submit" class="btn btn-primary" id="btn-expense-submit">Registrar Gasto</button>
+                            <button type="button" class="btn btn-secondary" id="btn-cancel-expense" style="display:none;">Cancelar</button>
+                        </div>
+                    </form>
+                </div>
+                <div class="card">
+                    <div class="table-container">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>Fecha</th>
+                                    <th>Concepto</th>
+                                    <th>Categoría</th>
+                                    <th>Monto</th>
+                                    <th>Acciones</th>
+                                </tr>
+                            </thead>
+                            <tbody id="expenses-body"></tbody>
+                        </table>
+                    </div>
+                    <p class="empty-message" id="empty-expenses">No hay gastos registrados aún.</p>
+                </div>
+            </section>
+
+            <!-- ======================== INSUMOS ======================== -->
+            <section class="page" id="page-insumos">
+                <div class="page-header">
+                    <h2>🧂 Insumos (Materias Primas)</h2>
+                </div>
+                <div class="card">
+                    <h3>➕ Agregar Insumo</h3>
+                    <p class="card-description">Registra tus materias primas. El costo por unidad se calcula con: (Precio de Compra ÷ Cantidad Total) = Costo por unidad</p>
+                    <form id="insumo-form">
+                        <div class="form-grid">
+                            <div class="form-group">
+                                <label for="insumo-name">Nombre del Insumo</label>
+                                <input type="text" id="insumo-name" placeholder="Ej: Café molido" required>
+                            </div>
+                            <div class="form-group">
+                                <label for="insumo-unit">Unidad de Medida</label>
+                                <select id="insumo-unit" required>
+                                    <option value="g">Gramos (g)</option>
+                                    <option value="kg">Kilogramos (kg)</option>
+                                    <option value="ml">Mililitros (ml)</option>
+                                    <option value="L">Litros (L)</option>
+                                    <option value="unidad">Unidades</option>
+                                </select>
+                            </div>
+                            <div class="form-group">
+                                <label for="insumo-purchase-price">Precio de Compra ($)</label>
+                                <input type="number" id="insumo-purchase-price" min="0" step="0.01" placeholder="Ej: 25000" required>
+                                <small>Lo que pagaste por la bolsa/paquete</small>
+                            </div>
+                            <div class="form-group">
+                                <label for="insumo-purchase-qty">Cantidad Total de Compra</label>
+                                <input type="number" id="insumo-purchase-qty" min="0.01" step="0.01" placeholder="Ej: 500 (gramos)" required>
+                                <small>Cuánto trae el paquete en la unidad elegida</small>
+                            </div>
+                            <div class="form-group">
+                                <label for="insumo-stock">Stock Actual</label>
+                                <input type="number" id="insumo-stock" min="0" step="0.01" placeholder="Ej: 500">
+                                <small>Cuánto tienes disponible ahora</small>
+                            </div>
+                            <div class="form-group">
+                                <label for="insumo-min-stock">Stock Mínimo (alerta)</label>
+                                <input type="number" id="insumo-min-stock" min="0" step="0.01" value="0" placeholder="0">
+                            </div>
+                        </div>
+                        <div class="form-actions">
+                            <button type="submit" class="btn btn-primary" id="btn-insumo-submit">Agregar Insumo</button>
+                            <button type="button" class="btn btn-secondary" id="btn-cancel-insumo" style="display:none;">Cancelar</button>
+                        </div>
+                    </form>
+                </div>
+                <div class="card filters-card">
+                    <div class="search-box">
+                        <input type="text" id="insumo-search" placeholder="🔍 Buscar insumo...">
+                    </div>
+                </div>
+                <div class="card">
+                    <div class="table-container">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>Insumo</th>
+                                    <th>Unidad</th>
+                                    <th>Precio Compra</th>
+                                    <th>Cant. Compra</th>
+                                    <th>Costo/Unidad</th>
+                                    <th>Stock</th>
+                                    <th>Acciones</th>
+                                </tr>
+                            </thead>
+                            <tbody id="insumos-body"></tbody>
+                        </table>
+                    </div>
+                    <p class="empty-message" id="empty-insumos">No hay insumos registrados.</p>
+                </div>
+            </section>
+
+            <!-- ======================== RECETAS ======================== -->
+            <section class="page" id="page-recipes">
+                <div class="page-header">
+                    <h2>📝 Recetas (Ingredientes por Producto)</h2>
+                </div>
+                <div class="card">
+                    <h3>➕ Crear / Editar Receta</h3>
+                    <p class="card-description">Define qué insumos lleva cada producto. Al vender ese producto, los insumos se descontarán automáticamente.</p>
+                    <form id="recipe-form">
+                        <div class="form-group">
+                            <label for="recipe-product">Producto</label>
+                            <select id="recipe-product" required>
+                                <option value="">Seleccionar producto...</option>
+                            </select>
+                            <div style="margin-top:8px;">
+                                <button type="button" class="btn btn-sm" style="background:#6366f1;color:white;" onclick="showNewProductInRecipe()">+ Crear producto nuevo aquí</button>
+                            </div>
+                        </div>
+                        <!-- Mini formulario para crear producto desde receta -->
+                        <div id="recipe-new-product" style="display:none;background:rgba(99,102,241,0.05);border:1px solid rgba(99,102,241,0.2);border-radius:12px;padding:16px;margin-bottom:16px;">
+                            <h4 style="margin-bottom:12px;color:var(--primary);">🆕 Nuevo Producto</h4>
+                            <div class="form-grid">
+                                <div class="form-group">
+                                    <label>Nombre del producto</label>
+                                    <input type="text" id="recipe-new-name" placeholder="Ej: Café Latte" autocomplete="off">
+                                </div>
+                                <div class="form-group">
+                                    <label>Categoría</label>
+                                    <select id="recipe-new-category">
+                                        <option value="Alimentos">🍔 Alimentos</option>
+                                        <option value="Otro">📦 Otro</option>
+                                    </select>
+                                </div>
+                                <div class="form-group">
+                                    <label>Precio de venta ($)</label>
+                                    <input type="number" id="recipe-new-price" min="0" step="0.01" placeholder="0">
+                                </div>
+                                <div class="form-group">
+                                    <label>Stock inicial</label>
+                                    <input type="number" id="recipe-new-stock" min="0" value="50" placeholder="50">
+                                </div>
+                            </div>
+                            <small style="color:var(--text-light);">El costo se calculará automáticamente con la receta</small>
+                        </div>
+                        <div class="ingredients-section">
+                            <label>Ingredientes:</label>
+                            <div id="ingredients-list"></div>
+                            <button type="button" class="btn btn-sm btn-outline" id="btn-add-ingredient">+ Agregar Ingrediente</button>
+                        </div>
+                        <div class="recipe-cost-summary">
+                            <strong>Costo total de la receta:</strong>
+                            <span id="recipe-total-cost">$0</span>
+                        </div>
+                        <div class="form-actions">
+                            <button type="submit" class="btn btn-primary" id="btn-recipe-submit">Guardar Receta</button>
+                            <button type="button" class="btn btn-secondary" id="btn-cancel-recipe" style="display:none;">Cancelar</button>
+                        </div>
+                    </form>
+                </div>
+                <div class="card">
+                    <h3>📋 Recetas Registradas</h3>
+                    <div class="table-container">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>Producto</th>
+                                    <th>Ingredientes</th>
+                                    <th>Costo Receta</th>
+                                    <th>Precio Venta</th>
+                                    <th>Ganancia</th>
+                                    <th>Acciones</th>
+                                </tr>
+                            </thead>
+                            <tbody id="recipes-body"></tbody>
+                        </table>
+                    </div>
+                    <p class="empty-message" id="empty-recipes">No hay recetas registradas.</p>
+                </div>
+            </section>
+
+            <!-- ======================== CALCULADORA ======================== -->
+            <section class="page" id="page-calculator">
+                <div class="page-header">
+                    <h2>🧮 Calculadora de Costos</h2>
+                    <p style="color:var(--text-light);font-size:0.9rem;margin-top:4px;">Herramientas para calcular precios, simular ganancias y encontrar tu punto de equilibrio</p>
+                </div>
+
+                <!-- Tabs de navegación -->
+                <div class="calc-tabs" style="display:flex;gap:8px;margin-bottom:24px;flex-wrap:wrap;">
+                    <button class="calc-tab active" onclick="switchCalcTab('precio')" id="tab-precio">💰 Precio Final</button>
+                    <button class="calc-tab" onclick="switchCalcTab('gramos')" id="tab-gramos">⚖️ Precio x Gramos</button>
+                    <button class="calc-tab" onclick="switchCalcTab('simulador')" id="tab-simulador">📊 Simulador</button>
+                    <button class="calc-tab" onclick="switchCalcTab('equilibrio')" id="tab-equilibrio">🎯 Punto de Equilibrio</button>
+                </div>
+
+                <div class="calculator-grid">
+                    <!-- CALCULADORA DE PRECIO FINAL -->
+                    <div class="card calc-panel" id="panel-precio">
+                        <div style="display:flex;align-items:center;gap:12px;margin-bottom:16px;">
+                            <div style="width:48px;height:48px;background:linear-gradient(135deg,#2563eb,#1d4ed8);border-radius:12px;display:flex;align-items:center;justify-content:center;font-size:1.5rem;">💰</div>
+                            <div>
+                                <h3 style="margin:0;font-size:1.1rem;">Calculadora de Precio Final</h3>
+                                <p class="card-description" style="margin:2px 0 0;">Incluye todos los costos para definir tu precio ideal</p>
+                            </div>
+                        </div>
+                        <div class="form-grid">
+                            <div class="form-group">
+                                <label>Costo del Producto ($)</label>
+                                <input type="number" id="calc-cost" min="0" step="0.01" placeholder="0.00">
+                            </div>
+                            <div class="form-group">
+                                <label>Costo de Envío ($)</label>
+                                <input type="number" id="calc-shipping" min="0" step="0.01" value="0" placeholder="0.00">
+                            </div>
+                            <div class="form-group">
+                                <label>Costo de Empaque ($)</label>
+                                <input type="number" id="calc-packaging" min="0" step="0.01" value="0" placeholder="0.00">
+                            </div>
+                            <div class="form-group">
+                                <label>Impuestos / IVA (%)</label>
+                                <input type="number" id="calc-tax" min="0" max="100" value="19" placeholder="19">
+                                <small>IVA Colombia: 19%</small>
+                            </div>
+                            <div class="form-group">
+                                <label>Comisión Plataforma (%)</label>
+                                <input type="number" id="calc-commission" min="0" max="100" value="0" placeholder="0">
+                                <small>Ej: MercadoLibre, Amazon</small>
+                            </div>
+                            <div class="form-group">
+                                <label>Margen Deseado (%)</label>
+                                <input type="number" id="calc-margin" min="0" max="500" value="30" placeholder="30">
+                            </div>
+                        </div>
+                        <button class="btn btn-primary" id="btn-calculate">🧮 Calcular</button>
+
+                        <div class="calc-results" id="calc-results" style="display:none;">
+                            <div class="calc-result-item">
+                                <span>Costo Total:</span>
+                                <span id="calc-total-cost">$0.00</span>
+                            </div>
+                            <div class="calc-result-item">
+                                <span>+ Impuestos:</span>
+                                <span id="calc-tax-amount">$0.00</span>
+                            </div>
+                            <div class="calc-result-item">
+                                <span>+ Comisión:</span>
+                                <span id="calc-commission-amount">$0.00</span>
+                            </div>
+                            <div class="calc-result-item highlight">
+                                <span>Precio Mínimo (sin ganancia):</span>
+                                <span id="calc-min-price">$0.00</span>
+                            </div>
+                            <div class="calc-result-item success">
+                                <span>💰 Precio Sugerido con Margen:</span>
+                                <span id="calc-suggested">$0.00</span>
+                            </div>
+                            <div class="calc-result-item success">
+                                <span>📈 Ganancia por Unidad:</span>
+                                <span id="calc-profit-unit">$0.00</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="card calc-panel" id="panel-simulador" style="display:none;">
+                        <div style="display:flex;align-items:center;gap:12px;margin-bottom:16px;">
+                            <div style="width:48px;height:48px;background:linear-gradient(135deg,#f59e0b,#d97706);border-radius:12px;display:flex;align-items:center;justify-content:center;font-size:1.5rem;">📊</div>
+                            <div>
+                                <h3 style="margin:0;font-size:1.1rem;">Simulador de Ganancias</h3>
+                                <p class="card-description" style="margin:2px 0 0;">Simula cuánto ganarías vendiendo X unidades</p>
+                            </div>
+                        </div>
+                        <div class="form-grid">
+                            <div class="form-group">
+                                <label>Precio de Venta ($)</label>
+                                <input type="number" id="sim-price" min="0" step="0.01" placeholder="0.00">
+                            </div>
+                            <div class="form-group">
+                                <label>Costo Total por Unidad ($)</label>
+                                <input type="number" id="sim-cost" min="0" step="0.01" placeholder="0.00">
+                            </div>
+                            <div class="form-group">
+                                <label>Unidades a Vender</label>
+                                <input type="number" id="sim-units" min="1" value="10" placeholder="10">
+                            </div>
+                        </div>
+                        <button class="btn btn-primary" id="btn-simulate">📈 Simular</button>
+                        <div class="calc-results" id="sim-results" style="display:none;">
+                            <div class="calc-result-item">
+                                <span>Ingreso Total:</span>
+                                <span id="sim-revenue">$0.00</span>
+                            </div>
+                            <div class="calc-result-item">
+                                <span>Costo Total:</span>
+                                <span id="sim-total-cost">$0.00</span>
+                            </div>
+                            <div class="calc-result-item success">
+                                <span>💰 Ganancia Neta:</span>
+                                <span id="sim-profit">$0.00</span>
+                            </div>
+                            <div class="calc-result-item">
+                                <span>Margen Real:</span>
+                                <span id="sim-margin">0%</span>
+                            </div>
+                            <div class="calc-result-item">
+                                <span>ROI (Retorno de Inversión):</span>
+                                <span id="sim-roi">0%</span>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="card calc-panel" id="panel-equilibrio" style="display:none;">
+                        <div style="display:flex;align-items:center;gap:12px;margin-bottom:16px;">
+                            <div style="width:48px;height:48px;background:linear-gradient(135deg,#8b5cf6,#7c3aed);border-radius:12px;display:flex;align-items:center;justify-content:center;font-size:1.5rem;">🎯</div>
+                            <div>
+                                <h3 style="margin:0;font-size:1.1rem;">Punto de Equilibrio</h3>
+                                <p class="card-description" style="margin:2px 0 0;">¿Cuántas unidades debes vender para no perder?</p>
+                            </div>
+                        </div>
+                        <div class="form-grid">
+                            <div class="form-group">
+                                <label>Costos Fijos Mensuales ($)</label>
+                                <input type="number" id="be-fixed" min="0" step="0.01" placeholder="Arriendo, servicios, etc.">
+                                <small>Renta, sueldos, servicios, etc.</small>
+                            </div>
+                            <div class="form-group">
+                                <label>Precio de Venta por Unidad ($)</label>
+                                <input type="number" id="be-price" min="0" step="0.01" placeholder="0">
+                            </div>
+                            <div class="form-group">
+                                <label>Costo Variable por Unidad ($)</label>
+                                <input type="number" id="be-varcost" min="0" step="0.01" placeholder="0">
+                                <small>Lo que te cuesta cada unidad</small>
+                            </div>
+                        </div>
+                        <button class="btn btn-primary" id="btn-breakeven">⚖️ Calcular Equilibrio</button>
+                        <div class="calc-results" id="be-results" style="display:none;">
+                            <div class="calc-result-item success">
+                                <span>📦 Unidades para equilibrio:</span>
+                                <span id="be-units">0</span>
+                            </div>
+                            <div class="calc-result-item highlight">
+                                <span>💵 Ventas necesarias:</span>
+                                <span id="be-revenue">$0</span>
+                            </div>
+                            <div class="calc-result-item">
+                                <span>📅 Ritmo diario:</span>
+                                <span id="be-daily">-</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="card calc-panel" id="panel-gramos" style="display:none;">
+                        <div style="display:flex;align-items:center;gap:12px;margin-bottom:16px;">
+                            <div style="width:48px;height:48px;background:linear-gradient(135deg,#16a34a,#15803d);border-radius:12px;display:flex;align-items:center;justify-content:center;font-size:1.5rem;">⚖️</div>
+                            <div>
+                                <h3 style="margin:0;font-size:1.1rem;">Calculadora de Precio por Gramos</h3>
+                                <p class="card-description" style="margin:2px 0 0;">Saber cuánto cobrar por cualquier cantidad en gramos</p>
+                            </div>
+                        </div>
+                        <div class="form-grid">
+                            <div class="form-group">
+                                <label>Nombre del Producto</label>
+                                <input type="text" id="gram-product-name" placeholder="Ej: Queso mozzarella">
+                            </div>
+                            <div class="form-group">
+                                <label>Peso Total del Paquete (gramos)</label>
+                                <input type="number" id="gram-total-weight" min="1" step="1" placeholder="Ej: 1000">
+                                <small>Peso total que compraste</small>
+                            </div>
+                            <div class="form-group">
+                                <label>Costo del Paquete ($)</label>
+                                <input type="number" id="gram-total-cost" min="0" step="0.01" placeholder="Ej: 25000">
+                                <small>Lo que pagaste por el paquete</small>
+                            </div>
+                            <div class="form-group">
+                                <label>Margen de Ganancia (%)</label>
+                                <input type="number" id="gram-margin" min="0" max="500" value="30" placeholder="30">
+                                <small>Porcentaje de ganancia deseada</small>
+                            </div>
+                            <div class="form-group">
+                                <label>Cantidad a Vender (gramos)</label>
+                                <input type="number" id="gram-sell-weight" min="1" step="1" placeholder="Ej: 100">
+                                <small>Cuántos gramos quieres vender</small>
+                            </div>
+                        </div>
+                        <button class="btn btn-primary" id="btn-gram-calc">⚖️ Calcular Precio</button>
+                        <div class="calc-results" id="gram-results" style="display:none;">
+                            <div class="calc-result-item highlight">
+                                <span>💲 Costo por gramo:</span>
+                                <span id="gram-cost-per-g">$0</span>
+                            </div>
+                            <div class="calc-result-item highlight">
+                                <span>🏷️ Precio de venta por gramo:</span>
+                                <span id="gram-price-per-g">$0</span>
+                            </div>
+                            <div class="calc-result-item success">
+                                <span>🧾 Precio a cobrar (por la cantidad):</span>
+                                <span id="gram-sell-price">$0</span>
+                            </div>
+                            <div class="calc-result-item">
+                                <span>📦 Costo de esa cantidad:</span>
+                                <span id="gram-sell-cost">$0</span>
+                            </div>
+                            <div class="calc-result-item success">
+                                <span>💰 Ganancia por esa venta:</span>
+                                <span id="gram-sell-profit">$0</span>
+                            </div>
+                            <div class="calc-result-item">
+                                <span>📊 Porciones que salen del paquete:</span>
+                                <span id="gram-portions">0</span>
+                            </div>
+                            <div class="form-actions" style="margin-top:14px;">
+                                <button type="button" class="btn btn-success" id="btn-gram-save">💾 Guardar resultado</button>
+                            </div>
+                        </div>
+
+                        <!-- Historial de cálculos guardados -->
+                        <div class="gram-history-section" style="margin-top:24px;">
+                            <h4 style="margin-bottom:12px; color:var(--text);">📋 Resultados Guardados</h4>
+                            <div id="gram-history-list" style="display:flex; flex-direction:column; gap:8px;">
+                                <p id="empty-gram-history" style="color:var(--text-light); font-size:0.9rem;">No hay cálculos guardados aún. Calcula y guarda para tener tu referencia de precios.</p>
+                            </div>
+                            <button class="btn" id="btn-clear-gram-history" style="margin-top:12px; background:var(--danger); color:white; display:none;">🗑️ Limpiar historial</button>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- ======================== REPORTES ======================== -->
+            <section class="page" id="page-reports">
+                <div class="page-header">
+                    <h2>📈 Reportes</h2>
+                    <button class="btn btn-sm btn-success" id="btn-export-report">📥 Exportar Reporte</button>
+                </div>
+
+                <div class="reports-grid">
+                    <div class="card">
+                        <h3>🏆 Top Productos por Rentabilidad</h3>
+                        <div class="table-container">
+                            <table>
+                                <thead>
+                                    <tr>
+                                        <th>#</th>
+                                        <th>Producto</th>
+                                        <th>Margen</th>
+                                        <th>Ganancia/Unidad</th>
+                                        <th>Vendidos</th>
+                                        <th>Ganancia Total</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="report-top-products"></tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    <div class="card">
+                        <h3>📂 Rentabilidad por Categoría</h3>
+                        <div class="table-container">
+                            <table>
+                                <thead>
+                                    <tr>
+                                        <th>Categoría</th>
+                                        <th>Productos</th>
+                                        <th>Inversión</th>
+                                        <th>Ventas</th>
+                                        <th>Ganancia</th>
+                                        <th>Margen Prom.</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="report-categories"></tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    <div class="card">
+                        <h3>📅 Resumen Mensual</h3>
+                        <div class="table-container">
+                            <table>
+                                <thead>
+                                    <tr>
+                                        <th>Mes</th>
+                                        <th>Ventas</th>
+                                        <th>Ingresos</th>
+                                        <th>Costos</th>
+                                        <th>Ganancia</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="report-monthly"></tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    <div class="card">
+                        <h3>👥 Ventas por Empleado</h3>
+                        <div class="table-container">
+                            <table>
+                                <thead>
+                                    <tr>
+                                        <th>Empleado</th>
+                                        <th>Unidades</th>
+                                        <th>Ingresos</th>
+                                        <th>Ganancia</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="report-employees"></tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- ======================== VENTA RÁPIDA POS ======================== -->
+            <section class="page" id="page-pos">
+                <div class="pos-layout">
+                    <!-- LEFT: Products Grid -->
+                    <div class="pos-products-panel">
+                        <!-- Search Bar -->
+                        <div class="pos-search-bar">
+                            <input type="text" id="pos-search-input" placeholder="🔍 Buscar por nombre o categoría..." oninput="renderPOSProducts()">
+                            <button class="btn btn-sm btn-primary" onclick="document.getElementById('btn-scan-barcode')?.click()">📷 Cámara/Escanear</button>
+                        </div>
+                        <!-- Category Filters -->
+                        <div class="pos-categories" id="pos-categories-bar">
+                            <button class="pos-cat-pill active" onclick="filterPOSCategory(this, '')">Todos</button>
+                        </div>
+                        <!-- Products Grid -->
+                        <div class="pos-grid" id="pos-products-grid"></div>
+                    </div>
+                    <!-- RIGHT: Cart -->
+                    <div class="pos-cart-panel">
+                        <div class="pos-cart-header">
+                            <h3>🛒 Carrito de Venta</h3>
+                            <span class="pos-cart-badge" id="pos-cart-count">0 items</span>
+                        </div>
+                        <div class="pos-cart-items" id="pos-cart-items">
+                            <p class="pos-cart-empty">Toca un producto para agregarlo</p>
+                        </div>
+                        <div class="pos-cart-footer">
+                            <div class="pos-cart-fields">
+                                <div class="pos-cart-field">
+                                    <label>CLIENTE (OPCIONAL)</label>
+                                    <input type="text" id="pos-client-input" placeholder="Nombre cliente" list="clients-datalist">
+                                </div>
+                                <div class="pos-cart-field">
+                                    <label>DESCUENTO ($)</label>
+                                    <input type="number" id="pos-discount-input" placeholder="0" min="0" value="0" oninput="updatePOSTotal()">
+                                </div>
+                            </div>
+                            <div class="pos-cart-summary">
+                                <div class="pos-cart-row"><span>Subtotal (Base)</span><span id="pos-subtotal-display">$0</span></div>
+                                <div class="pos-cart-row pos-cart-total"><span>Total a Cobrar</span><span id="pos-total-page">$0</span></div>
+                            </div>
+                            <div class="pos-cart-actions">
+                                <select id="pos-method-page" class="pos-method-select">
+                                    <option value="Efectivo">💵 Efectivo</option>
+                                    <option value="Tarjeta">💳 Tarjeta</option>
+                                    <option value="Transferencia">🏦 Transferencia</option>
+                                </select>
+                                <button class="btn btn-outline" onclick="clearPOSCart()">Limpiar</button>
+                                <button class="btn btn-primary pos-btn-cobrar" onclick="processPOSSale()">Cobrar Venta</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- ======================== DELIVERY ======================== -->
+            <section class="page" id="page-delivery">
+                <div class="page-header">
+                    <h2>🏍️ Delivery / Para Llevar</h2>
+                    <button class="btn btn-sm btn-primary" onclick="newDeliveryOrder()">+ Nuevo Pedido</button>
+                </div>
+                <div class="card">
+                    <div id="delivery-orders-page"></div>
+                </div>
+            </section>
+
+            <!-- ======================== FIADOS ======================== -->
+            <section class="page" id="page-debts">
+                <div class="page-header">
+                    <h2>📝 Cuentas por Cobrar (Fiados)</h2>
+                    <button class="btn btn-sm btn-primary" onclick="addDebt()">+ Agregar Fiado</button>
+                </div>
+                <div class="card">
+                    <div style="margin-bottom:16px;font-size:1.1rem;">Total pendiente: <strong id="debts-total-page" style="color:var(--danger);">$0</strong></div>
+                    <div id="debts-list-page"></div>
+                </div>
+            </section>
+
+            <!-- ======================== CITAS ======================== -->
+            <section class="page" id="page-appointments">
+                <div class="page-header">
+                    <h2>📅 Agenda de Citas</h2>
+                    <button class="btn btn-sm btn-primary" onclick="addAppointment()">+ Nueva Cita</button>
+                </div>
+                <div class="card">
+                    <div id="appointments-list-page"></div>
+                </div>
+            </section>
+
+            <!-- ======================== ALERTAS ======================== -->
+            <section class="page" id="page-alerts">
+                <div class="page-header">
+                    <h2>🔔 Alertas Inteligentes</h2>
+                </div>
+
+                <div class="alerts-grid" id="alerts-grid">
+                    <!-- Se llena dinámicamente -->
+                </div>
+                <p class="empty-message" id="empty-alerts" style="display:none;">¡Todo en orden! No hay alertas pendientes. 🎉</p>
+            </section>
+
+            <!-- ======================== HISTORIAL ======================== -->
+            <section class="page" id="page-history">
+                <div class="page-header">
+                    <h2>📜 Historial de Movimientos</h2>
+                    <button class="btn btn-sm btn-danger" id="btn-clear-history">🗑️ Limpiar</button>
+                </div>
+
+                <div class="card">
+                    <div class="history-list" id="history-list">
+                        <!-- Se llena dinámicamente -->
+                    </div>
+                    <p class="empty-message" id="empty-history">No hay movimientos registrados.</p>
+                </div>
+            </section>
+
+            <!-- ======================== AJUSTES ======================== -->
+            <section class="page" id="page-settings">
+                <div class="page-header">
+                    <h2>⚙️ Ajustes</h2>
+                </div>
+
+                <div class="settings-grid">
+                    <div class="card">
+                        <h3>🏪 Datos del Negocio</h3>
+                        <div class="form-grid">
+                            <div class="form-group">
+                                <label>Nombre del Negocio</label>
+                                <input type="text" id="setting-business-name" placeholder="Mi Negocio">
+                            </div>
+                            <div class="form-group">
+                                <label>Moneda</label>
+                                <select id="setting-currency">
+                                    <option value="COP">🇨🇴 Peso Colombiano (COP)</option>
+                                    <option value="$">$ (Dólar/genérico)</option>
+                                    <option value="€">€ (Euro)</option>
+                                    <option value="£">£ (Libra)</option>
+                                </select>
+                            </div>
+                            <div class="form-group">
+                                <label>IVA / Impuesto por Defecto (%)</label>
+                                <input type="number" id="setting-default-tax" value="19" min="0" max="100">
+                                <small>IVA Colombia: 19%</small>
+                            </div>
+                            <div class="form-group">
+                                <label>Margen por Defecto (%)</label>
+                                <input type="number" id="setting-default-margin" value="30" min="0" max="500">
+                            </div>
+                            <div class="form-group">
+                                <label>🎯 Meta de Ventas Mensual ($)</label>
+                                <input type="number" id="setting-monthly-goal" value="" min="0" placeholder="Ej: 5000000">
+                                <small>0 = sin meta</small>
+                            </div>
+                        </div>
+                        <button class="btn btn-primary" id="btn-save-settings">💾 Guardar Ajustes</button>
+                    </div>
+
+                    <div class="card">
+                        <h3>👥 Empleados y Roles</h3>
+                        <p class="card-description">Agrega empleados y asígnales un rol. Los meseros solo ven pedidos, los cajeros ven ventas e inventario, y el dueño ve todo.</p>
+                        <form id="employee-form">
+                            <div class="form-grid">
+                                <div class="form-group">
+                                    <label>Nombre</label>
+                                    <input type="text" id="employee-name" placeholder="Ej: Laura" required>
+                                </div>
+                                <div class="form-group">
+                                    <label>Correo (opcional)</label>
+                                    <input type="email" id="employee-email" placeholder="laura@correo.com">
+                                </div>
+                                <div class="form-group">
+                                    <label>Rol</label>
+                                    <select id="employee-role" required>
+                                        <option value="owner">👑 Dueño</option>
+                                        <option value="caja">💰 Caja</option>
+                                        <option value="waiter">📋 Mesero</option>
+                                    </select>
+                                </div>
+                                <div class="form-group">
+                                    <label>PIN (obligatorio)</label>
+                                    <input type="text" id="employee-pin" placeholder="PIN de acceso" maxlength="6" required>
+                                    <small>Para cambio rápido de turno</small>
+                                </div>
+                            </div>
+                            <button type="submit" class="btn btn-primary">➕ Agregar Empleado</button>
+                        </form>
+                        <div class="table-container" style="margin-top:16px;">
+                            <table>
+                                <thead><tr><th>Nombre</th><th>Correo</th><th>Rol</th><th>PIN</th><th>Estado</th><th>Acciones</th></tr></thead>
+                                <tbody id="employees-body"></tbody>
+                            </table>
+                        </div>
+                        <p class="empty-message" id="empty-employees">No hay empleados registrados.</p>
+                    </div>
+
+                    <div class="card">
+                        <h3>🏪 Tu Cuenta</h3>
+                        <p class="card-description">Tu cuenta está vinculada a tu correo electrónico. Cada cuenta tiene su propio inventario, ventas, clientes y gastos.</p>
+                        <div class="form-actions">
+                            <button class="btn btn-danger" id="btn-logout-settings" onclick="document.getElementById('btn-logout').click()">🚪 Cerrar Sesión</button>
+                        </div>
+                    </div>
+
+                    <div class="card">
+                        <h3>💾 Backup y Restauración</h3>
+                        <p class="card-description">Guarda una copia de seguridad de todos tus datos o restaura una anterior.</p>
+                        <div class="form-actions">
+                            <button class="btn btn-success" id="btn-backup">📥 Descargar Backup</button>
+                            <button class="btn btn-outline" id="btn-restore">📤 Restaurar Backup</button>
+                            <input type="file" id="file-restore" accept=".json" style="display:none;">
+                        </div>
+                        <div class="backup-info" id="backup-info">
+                            <small>Último backup: <span id="last-backup">Nunca</span></small>
+                        </div>
+                    </div>
+
+                    <div class="card">
+                        <h3>⚠️ Zona de Peligro</h3>
+                        <p class="card-description">Estas acciones no se pueden deshacer.</p>
+                        <div class="form-actions">
+                            <button class="btn btn-danger" id="btn-clear-all">🗑️ Borrar Todos los Datos</button>
+                        </div>
+                    </div>
+                </div>
+            </section>
+        </main>
+    </div>
+
+    <!-- Toast Notifications -->
+    <div class="toast-container" id="toast-container"></div>
+
+    <link rel="stylesheet" href="cash.css">
+    <script src="cash-rollout.js" defer></script>
+    <script src="cash-legacy.js" defer></script>
+    <script src="cash-core.js" defer></script>
+    <script src="cash-ui.js" defer></script>
+    <script src="app-cash-v2.js" defer></script>
+    <script src="tickets.js" defer></script>
+    <script src="modules-extra-cash-v2.js" defer></script>
+    <script>
+        // Service Worker para funcionamiento offline
+        if ('serviceWorker' in navigator) {
+            navigator.serviceWorker.register('sw.js')
+                .then(() => console.log('SW registrado - modo offline activo'))
+                .catch((err) => console.log('SW error:', err));
+        }
+    </script>
+</body>
+</html>
+

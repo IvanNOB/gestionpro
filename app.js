@@ -364,7 +364,7 @@ function rebuildProductsIndex() {
 // ==========================================
 document.addEventListener('DOMContentLoaded', () => {
     // Esperar a que Firebase Auth confirme el usuario
-    auth.onAuthStateChanged((user) => {
+    auth.onAuthStateChanged(async (user) => {
         if (user) {
             // Verificar que pasó por turno (tiene rol asignado)
             const activeRole = sessionStorage.getItem('activeRole');
@@ -372,6 +372,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 window.location.href = 'turno.html';
                 return;
             }
+            if (window.CashRollout && !await CashRollout.route(user.uid, false, "index")) return;
             currentUser = user;
             initApp();
         } else {
@@ -2309,6 +2310,7 @@ function renderCashClose() {
     +'<div style="display:flex;gap:10px;justify-content:center;padding:12px 0;"><button class="btn btn-success" onclick="realizarCierreDeCaja()" style="padding:14px 24px;font-size:0.86rem;font-weight:700;border-radius:12px;">✅ Realizar Cierre</button><button class="btn btn-outline" onclick="printCashClose()" style="padding:12px 16px;font-size:0.8rem;border-radius:12px;">🖨️ Imprimir</button></div>'
     +'<div id="cash-close-history"></div>';
     if (cashCloseHistoryCache.length > 0) renderCashHistory(cashCloseHistoryCache);
+    window.CashRollout?.offer(container);
 }
 
 function renderCashHistory(records) {

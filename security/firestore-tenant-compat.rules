@@ -1,0 +1,30 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function owner(uid) {
+      return request.auth != null && request.auth.uid == uid;
+    }
+    function admin() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.email == 'kalethcano0216@gmail.com';
+    }
+    // Legacy public QR menu reads exactly this document and the products collection.
+    // Until the public catalog is separated, these two paths remain public for compatibility.
+    match /users/{uid} {
+      allow get: if true;
+      allow list: if admin();
+      allow create, update, delete: if owner(uid) || admin();
+      match /products/{productId} {
+        allow read: if true;
+        allow write: if owner(uid) || admin();
+      }
+      match /{collection}/{docId} {
+        allow read, write: if owner(uid) || admin();
+      }
+      match /{collection}/{docId}/{nested=**} {
+        allow read, write: if owner(uid) || admin();
+      }
+    }
+  }
+}

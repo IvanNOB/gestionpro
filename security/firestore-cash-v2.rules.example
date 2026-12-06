@@ -1,0 +1,25 @@
+// Integration candidate only: NOT a deployable replacement of production rules.
+// Add the following matches within the existing /databases/{database}/documents scope
+// after auditing all overlapping allow clauses. Firestore grants access if ANY match
+// allows it, so the generic legacy wildcard must exclude protected collections.
+// Activate only after every employee uses an individual Auth account, owner credentials
+// are rotated/revoked, and ALL financial writes are handled by trusted functions.
+function cashOwner(businessId) {
+  return request.auth != null && request.auth.uid == businessId;
+}
+function cashProtected(collection) {
+  return collection in ['cashState','cashOpenings','cashCloses','cashMovements','cashMembers','sales','expenses','debts','returns'];
+}
+match /users/{businessId}/cashMembers/{memberUid} {
+  allow read: if cashOwner(businessId);
+  allow write: if false;
+}
+match /users/{businessId}/{collection}/{docId} {
+  allow read: if cashProtected(collection) && cashOwner(businessId);
+  allow write: if cashProtected(collection) && false;
+}
+// Existing generic legacy access must explicitly exclude cashProtected(collection)
+// for migrated businesses. Cashiers obtain redacted views and write only via authenticated
+// server endpoints. Admin SDK bypasses Firestore rules; those endpoints MUST authorize
+// the verified UID and validate all operations and input server-side.
+// Do not deploy this example by itself: it would break legacy direct-write clients.

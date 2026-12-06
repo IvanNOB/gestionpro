@@ -1,0 +1,8 @@
+node_modules/
+functions/shared/
+.firebase/
+firebase-debug.log
+firestore-debug.log
+playwright-report/
+test-results/
+cash-screenshots/

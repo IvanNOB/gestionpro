@@ -1,0 +1,5 @@
+{
+  "firestore": {
+    "rules": "security/firestore-cash-rollout.rules"
+  }
+}

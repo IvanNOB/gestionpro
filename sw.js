@@ -7,8 +7,8 @@
 //   - Auto-actualización: skipWaiting + clients.claim inmediato
 // ==========================================
 
-const CACHE_NAME = 'gestionpro-v22';
-const ASSETS_CACHE = 'gestionpro-assets-v22';
+const CACHE_NAME = 'gestionpro-v25';
+const ASSETS_CACHE = 'gestionpro-assets-v25';
 
 // Archivos principales de la app (Network-First)
 const APP_FILES = [
@@ -37,6 +37,9 @@ const APP_FILES = [
     './admin.js',
     './tickets.js',
     './modules-extra.js',
+    './index-v2.html', './mesero-v2.html', './cash-start.html',
+    './cash-rollout.js', './cash-start.js', './cash-core.js', './cash-legacy.js', './cash-ui.js', './cash.css',
+    './app-cash-v2.js', './modules-extra-cash-v2.js', './mesero-cash-v2.js',
     './firebase-config.js',
     './manifest.json',
     './manifest-mesero.json'
