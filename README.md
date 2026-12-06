@@ -1,6 +1,6 @@
 # 📦 GestiónPro
 
-Aplicación web para gestionar tu negocio: inventario, costos, precios de venta y mucho más. **No requiere instalación ni servidor** — funciona solo con tu navegador.
+Aplicación web para gestionar tu negocio: inventario, costos, precios de venta y mucho más. Usa Firebase Authentication y Firestore; las operaciones de Caja V2 requieren conexión para confirmar las transacciones.
 
 ## ✨ Funcionalidades
 
@@ -17,11 +17,11 @@ Aplicación web para gestionar tu negocio: inventario, costos, precios de venta 
 
 ## 🚀 Cómo usar
 
-1. Descarga los archivos `index.html`, `styles.css` y `app.js` en una misma carpeta.
-2. Haz doble clic en `index.html`.
-3. ¡Listo! Se abre en tu navegador.
+1. Abre GestiónPro desde su publicación HTTPS.
+2. Inicia sesión y selecciona tu perfil.
+3. Si tu negocio aún no migró a Caja V2, el propietario debe conciliar la caja anterior y abrir el primer turno según `CAJA-V2.md`.
 
-Tus datos se guardan localmente en el navegador (localStorage), así que no se pierden al cerrar.
+La información comercial se conserva en Firestore. No se deben usar los archivos de versiones antiguas para registrar operaciones.
 
 ## 🛠️ Tecnologías
 
