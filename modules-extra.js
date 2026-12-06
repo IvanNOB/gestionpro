@@ -1253,76 +1253,9 @@ function renderReturns() {
 // ==========================================
 // APERTURA DE CAJA
 // ==========================================
-let cashOpenings = [];
-
-async function openCashRegister() {
-    const result = await showModal({
-        title: '🔓 Abrir Caja',
-        fields: [
-            { label: 'Monto base inicial ($)', placeholder: '0', type: 'number', defaultValue: '0', min: 0 },
-            { label: 'Turno', type: 'select', defaultValue: 'mañana', options: [
-                { value: 'mañana', label: '☀️ Mañana' },
-                { value: 'noche', label: '🌙 Noche' },
-                { value: 'todo', label: '📊 Todo el día' }
-            ]}
-        ],
-        confirmText: '🔓 Abrir Caja'
-    });
-    if (!result) return;
-    const [amount, shift] = result;
-    if (isNaN(amount)) return;
-
-    const opening = {
-        id: generateId(),
-        amount,
-        shift,
-        openedBy: sessionStorage.getItem('activeEmployee') || 'Dueño',
-        date: new Date().toISOString().split('T')[0],
-        time: new Date().toISOString()
-    };
-
-    cashOpenings.push(opening);
-    await firestoreOperation(() => userCollection('cashOpenings').doc(opening.id).set(opening));
-    renderCashOpening();
-    showToast(`✅ Caja abierta con ${formatCurrency(amount)} (${shift})`, 'success');
-}
-
-async function loadCashOpenings() {
-    if (!currentUser) return;
-    try {
-        const today = new Date().toISOString().split('T')[0];
-        const snap = await userCollection('cashOpenings').orderBy('time', 'desc').limit(5).get();
-        cashOpenings = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-        renderCashOpening();
-    } catch (e) {}
-}
-
-function renderCashOpening() {
-    const container = document.getElementById('cash-opening-info');
-    if (!container) return;
-    const today = new Date().toISOString().split('T')[0];
-    const todayOpenings = cashOpenings.filter(o => o.date === today);
-
-    if (todayOpenings.length === 0) {
-        container.innerHTML = `
-            <div style="background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:14px;text-align:center;">
-                <p style="color:var(--text-light);margin-bottom:10px;">⚠️ No se ha abierto caja hoy</p>
-                <button class="btn btn-sm btn-primary" onclick="openCashRegister()">🔓 Abrir Caja</button>
-            </div>`;
-        return;
-    }
-
-    container.innerHTML = todayOpenings.map(o => `
-        <div style="display:flex;justify-content:space-between;align-items:center;padding:10px;background:var(--bg);border:1px solid var(--border);border-radius:10px;margin-bottom:6px;">
-            <div>
-                <strong>🔓 Caja abierta</strong>
-                <div style="font-size:0.8rem;color:var(--text-light);">${esc(o.shift)} — ${esc(o.openedBy)} — ${new Date(o.time).toLocaleTimeString('es-CO', {hour:'2-digit',minute:'2-digit'})}</div>
-            </div>
-            <span style="font-weight:700;color:var(--success);">${formatCurrency(o.amount)}</span>
-        </div>`).join('');
-}
-
-
+function openCashRegister(){ document.querySelector('[data-section=cashclose]')?.click(); }
+function loadCashOpenings(){ return CashUI.refresh(); }
+function renderCashOpening(){ CashUI.renderOpening(); }
 
 // ==========================================
 // PEDIDOS PARA LLEVAR / DELIVERY

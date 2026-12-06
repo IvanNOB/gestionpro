@@ -1,0 +1,15 @@
+<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="../cash.css"><title>Prueba caja directa</title><style>body{margin:0;background:#0b1220;color:#f2f6ff;font:16px system-ui}#cashclose-container{max-width:1440px;margin:auto}</style></head><body><div id="cashclose-container"></div><script src="../cash-core.js"></script><script>
+const currentUser={uid:'fixture-direct'};
+sessionStorage.setItem('activeRole','owner');sessionStorage.setItem('activeEmployee','Dueño de prueba');
+const isoAgo=hours=>new Date(Date.now()-hours*3600000).toISOString();
+const store={cashCloses:{previous:{id:'previous',closedAt:isoAgo(12),date:'2026-12-04',total:'$0'}},cashOpenings:{},cashState:{},sales:{s1:{date:isoAgo(2),method:'Efectivo',total:10000,profit:4000,quantity:1},s2:{date:isoAgo(1),method:'Nequi',total:5000,profit:2000,quantity:1}},expenses:{},cashMovements:{}};
+function snapshot(id,data){return {id,exists:data!==undefined,data:()=>data?structuredClone(data):undefined};}
+function collection(name,filters=[],sort=null,max=Infinity){
+ const arr=()=>Object.entries(store[name]||{}).filter(([id,d])=>filters.every(([k,o,v])=>o==='=='?d[k]===v:o==='>'?d[k]>v:o==='>='?d[k]>=v:o==='<='?d[k]<=v:false)).sort((a,b)=>sort?((a[1][sort[0]]??'')<(b[1][sort[0]]??'')?-1:(a[1][sort[0]]??'')>(b[1][sort[0]]??'')?1:0)*(sort[1]==='desc'?-1:1):0).slice(0,max).map(([id,d])=>snapshot(id,d));
+ return {where:(...f)=>collection(name,[...filters,f],sort,max),orderBy:(k,o)=>collection(name,filters,[k,o],max),limit:n=>collection(name,filters,sort,n),get:async()=>({docs:arr()}),doc:(id='fixture-'+Math.random().toString(36).slice(2))=>({id,name,get:async()=>snapshot(id,store[name]?.[id])})};
+}
+const userCollection=collection;
+const db={waitForPendingWrites:async()=>{},runTransaction:async fn=>fn({get:r=>r.get(),set:(r,v)=>{(store[r.name]??={})[r.id]=structuredClone(v);},update:(r,v)=>{Object.assign(store[r.name][r.id],structuredClone(v));}})};
+const formatCurrency=n=>'$ '+Number(n).toLocaleString('es-CO'),showToast=()=>{},settings={businessName:'Negocio de prueba'};
+window.confirm=()=>true;
+</script><script src="../cash-legacy.js"></script><script src="../cash-compat.js"></script><script src="../cash-ui.js"></script><script>CashUI.refresh();</script></body></html>
