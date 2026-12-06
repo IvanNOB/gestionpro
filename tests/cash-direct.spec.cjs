@@ -3,7 +3,7 @@ test('direct dashboard reads existing sales, registers base and closes without a
  await page.setViewportSize({width:1440,height:900});await page.goto(fixture);
  await expect(page.locator('.cc-overview')).toBeVisible();await expect(page.getByText('Sin registrar',{exact:true})).toBeVisible();
  await expect(page.getByText('Revisar y activar Caja V2')).toHaveCount(0);
- await expect(page.locator('.cc-overview').getByText('$ 15.000',{exact:true})).toBeVisible();
+ await expect(page.locator('.cc-row').filter({hasText:'Ventas totales'}).getByText('$ 15.000',{exact:true})).toBeVisible();
  await page.locator('#cc-base').fill('10000');await page.getByRole('button',{name:'Registrar base inicial'}).click();
  await expect(page.getByRole('button',{name:'Registrar base inicial'})).toHaveCount(0);
  await expect(page.locator('.cc-highlight.gold')).toContainText('$ 20.000');
