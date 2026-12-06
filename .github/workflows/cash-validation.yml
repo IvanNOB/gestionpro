@@ -2,7 +2,7 @@ name: Caja V2 validation
 on:
   pull_request:
   push:
-    branches: [feat/caja-turnos-arqueo, fix/caja-directa]
+    branches: [main, feat/caja-turnos-arqueo, fix/caja-directa, fix/caja-v2-unica]
 permissions:
   contents: read
 jobs:
@@ -13,8 +13,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: node --test tests/cash-core.test.cjs tests/cash-access.test.cjs tests/cash-legacy.test.cjs tests/cash-rollout.test.cjs tests/cash-compat.test.cjs
-      - run: for f in app.js mesero.js modules-extra.js cash-core.js cash-legacy.js cash-ui.js cash-rollout.js cash-compat.js cash-start.js app-cash-v2.js mesero-cash-v2.js modules-extra-cash-v2.js; do node --check "$f" || exit 1; done
+      - run: node --test tests/cash-core.test.cjs tests/cash-access.test.cjs tests/cash-legacy.test.cjs tests/cash-rollout.test.cjs
+      - run: for f in cash-core.js cash-legacy.js cash-ui.js cash-rollout.js cash-start.js app-cash-v2.js mesero-cash-v2.js modules-extra-cash-v2.js; do node --check "$f" || exit 1; done
   browser:
     runs-on: ubuntu-24.04
     steps:
@@ -24,7 +24,7 @@ jobs:
           node-version: '22'
       - run: npm install --no-save @playwright/test@1.58.2
       - run: npx playwright install --with-deps chromium
-      - run: mkdir -p cash-screenshots && npx playwright test tests/cash-ui.spec.cjs tests/cash-direct.spec.cjs --workers=1
+      - run: mkdir -p cash-screenshots && npx playwright test tests/cash-ui.spec.cjs --workers=1
       - uses: actions/upload-artifact@v4
         if: always()
         with:

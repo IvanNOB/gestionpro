@@ -7,8 +7,8 @@
 //   - Auto-actualización: skipWaiting + clients.claim inmediato
 // ==========================================
 
-const CACHE_NAME = 'gestionpro-v28';
-const ASSETS_CACHE = 'gestionpro-assets-v26';
+const CACHE_NAME = 'gestionpro-v29';
+const ASSETS_CACHE = 'gestionpro-assets-v29';
 
 // Archivos principales de la app (Network-First)
 const APP_FILES = [
@@ -30,15 +30,12 @@ const APP_FILES = [
     './login-styles.css',
     './admin-styles.css',
     './cocina-styles.css',
-    './app.js',
     './auth.js',
-    './mesero.js',
     './cocina-app.js',
     './admin.js',
     './tickets.js',
-    './modules-extra.js',
     './index-v2.html', './mesero-v2.html', './cash-start.html',
-    './cash-rollout.js', './cash-compat.js', './cash-start.js', './cash-core.js', './cash-legacy.js', './cash-ui.js', './cash.css',
+    './cash-rollout.js', './cash-start.js', './cash-core.js', './cash-legacy.js', './cash-ui.js', './cash.css',
     './app-cash-v2.js', './modules-extra-cash-v2.js', './mesero-cash-v2.js',
     './firebase-config.js',
     './manifest.json',
@@ -94,14 +91,14 @@ self.addEventListener('activate', (event) => {
     event.waitUntil(
         caches.keys().then(keys => {
             return Promise.all(
-                keys.filter(key => !currentCaches.includes(key))
+                keys.filter(key => key.startsWith('gestionpro-') && !currentCaches.includes(key))
                     .map(key => {
                         console.log('SW: Eliminando cache viejo:', key);
                         return caches.delete(key);
                     })
             );
         }).then(() => {
-            console.log('SW: v8 activado - tomando control de todos los clientes');
+            console.log('SW: v29 activado - tomando control de todos los clientes');
             return self.clients.claim(); // Tomar control inmediato de todas las pestañas
         })
     );
@@ -222,7 +219,7 @@ self.addEventListener('message', (event) => {
     }
     if (event.data === 'clearCache') {
         caches.keys().then(keys => {
-            keys.forEach(key => caches.delete(key));
+            keys.filter(key => key.startsWith('gestionpro-')).forEach(key => caches.delete(key));
         });
     }
     if (event.data === 'getVersion') {

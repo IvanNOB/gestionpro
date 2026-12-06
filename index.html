@@ -644,7 +644,7 @@
                             <div class="form-group">
                                 <label for="expense-date">Fecha</label>
                                 <input type="date" id="expense-date">
- </div><div class="form-group"><label for="expense-method">Método de pago</label><select id="expense-method" required><option value="">Seleccionar</option><option>Efectivo</option><option>Transferencia</option><option>Tarjeta</option></select>
+                                <label for="expense-method">Método de pago</label><select id="expense-method"><option>Efectivo</option><option>Transferencia</option><option>Tarjeta</option></select>
                             </div>
                         </div>
                         <div class="form-actions">
@@ -1393,11 +1393,10 @@
     <script src="cash-rollout.js" defer></script>
     <script src="cash-legacy.js" defer></script>
     <script src="cash-core.js" defer></script>
-    <script src="cash-compat.js" defer></script>
     <script src="cash-ui.js" defer></script>
-    <script src="app.js" defer></script>
+    <script src="app-cash-v2.js" defer></script>
     <script src="tickets.js" defer></script>
-    <script src="modules-extra.js" defer></script>
+    <script src="modules-extra-cash-v2.js" defer></script>
     <script>
         // Service Worker para funcionamiento offline
         if ('serviceWorker' in navigator) {
