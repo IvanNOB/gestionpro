@@ -391,6 +391,7 @@
             .order-footer { padding-bottom: calc(16px + env(safe-area-inset-bottom)); }
         }
     </style>
+    <link rel="stylesheet" href="pedidos.css">
 </head>
 
 <body>
@@ -402,36 +403,31 @@
 
     <!-- Header -->
     <header class="header">
-        <h1>📋 Pedidos</h1>
-        <div class="header-btns">
-            <div class="header-btn-group">
-                <button onclick="window.open('fichas-mesero.html','_blank')" title="Fichas"><span class="btn-icon">📖</span><span class="btn-label">Fichas</span></button>
-                <button onclick="openRecipeViewer()" title="Recetas"><span class="btn-icon">📝</span><span class="btn-label">Recetas</span></button>
-                <button id="btn-cocina-mesero" onclick="window.open('cocina.html','_blank')" title="Cocina" style="display:none;position:relative;"><span class="btn-icon">🍳</span><span class="btn-label">Cocina</span><span id="cocina-badge" style="display:none;position:absolute;top:2px;right:2px;background:var(--accent-red);color:white;font-size:0.6rem;font-weight:800;min-width:16px;height:16px;border-radius:8px;align-items:center;justify-content:center;padding:0 3px;">0</span></button>
-                <button id="btn-delivery-mesero" onclick="openDeliveryPanel()" title="Delivery" style="display:none;"><span class="btn-icon">🏍️</span><span class="btn-label">Delivery</span></button>
-                <button id="btn-home-mesero" onclick="window.location.href='index.html'" title="Configuración" style="display:none;"><span class="btn-icon">⚙️</span><span class="btn-label">Config</span></button>
-            </div>
-            <div class="header-divider"></div>
-            <div class="header-btn-group">
-                <button onclick="location.reload()" title="Recargar"><span class="btn-icon">🔄</span><span class="btn-label">Recargar</span></button>
-                <button onclick="auth.signOut().then(()=>window.location.href='login.html')" title="Salir"><span class="btn-icon">🚪</span><span class="btn-label">Salir</span></button>
-            </div>
-        </div>
+        <h1><button class="pd-brand" id="pd-brand" type="button" title="GestiónPro"><span class="pd-brand-icon">♜</span><span>GestiónPro</span></button><span class="pd-divider"></span><span>Pedidos</span></h1>
+        <div class="header-btns"><div class="header-btn-group">
+            <button onclick="location.reload()" title="Recargar"><svg class="pd-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 8a8 8 0 0 0-14-3L3 8m0-5v5h5m-4 8a8 8 0 0 0 14 3l3-3m0 5v-5h-5"/></svg><span class="btn-label">Recargar</span></button>
+            <button onclick="auth.signOut().then(()=>window.location.href='login.html')" title="Salir"><svg class="pd-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 4H4v16h6m4-13 5 5-5 5m-5-5h12"/></svg><span class="btn-label">Salir</span></button>
+        </div></div>
     </header>
-
-    <!-- Vista de Mesas -->
     <div id="mesas-view">
-        <div class="section-title">🛍️ Para Llevar</div>
-        <div class="mesas-grid" id="llevar-grid"></div>
-        <div class="section-title">🪑 Mesas del Local</div>
-        <div class="mesas-grid" id="mesas-grid"></div>
+      <div class="pd-layout">
+        <section class="pd-map" id="pd-map">
+          <div class="pd-toolbar"><div class="pd-segment"><button id="pd-map-button" type="button"><svg class="pd-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9h18l-2-5H5L3 9zm2 0-2 11m16-11 2 11M7 14h10"/></svg> Mapa de mesas</button><button id="pd-list-button" type="button"><svg class="pd-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 5h13M8 12h13M8 19h13M3 5h1m-1 7h1m-1 7h1"/></svg> Lista de mesas</button></div><div class="pd-zoom"><button id="pd-minus" aria-label="Alejar">−</button><span id="pd-zoom-label">100%</span><button id="pd-plus" aria-label="Acercar">+</button><button id="pd-full" aria-label="Pantalla completa"><svg class="pd-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></svg></button></div></div>
+          <div class="pd-floor"><div class="pd-floor-content" id="pd-floor-content">
+            <div class="pd-zone" id="pd-take-zone"><span class="pd-plant-left"><svg class="pd-plant" viewBox="0 0 54 80" aria-hidden="true"><path d="M27 58V13" stroke="#318a54" stroke-width="4"/><g fill="#36b96b" stroke="#79dd98" stroke-width=".5"><ellipse cx="17" cy="18" rx="8" ry="13" transform="rotate(-38 17 18)"/><ellipse cx="36" cy="22" rx="8" ry="13" transform="rotate(45 36 22)"/><ellipse cx="14" cy="36" rx="9" ry="13" transform="rotate(-55 14 36)"/><ellipse cx="39" cy="37" rx="9" ry="13" transform="rotate(55 39 37)"/><ellipse cx="20" cy="49" rx="8" ry="12" transform="rotate(-40 20 49)"/><ellipse cx="33" cy="49" rx="8" ry="12" transform="rotate(40 33 49)"/></g><path d="M12 57h30l-4 18H16z" fill="#1e513c"/><ellipse cx="27" cy="57" rx="15" ry="4" fill="#347656"/></svg></span><span class="pd-plant-right"><svg class="pd-plant" viewBox="0 0 54 80" aria-hidden="true"><path d="M27 58V13" stroke="#318a54" stroke-width="4"/><g fill="#36b96b" stroke="#79dd98" stroke-width=".5"><ellipse cx="17" cy="18" rx="8" ry="13" transform="rotate(-38 17 18)"/><ellipse cx="36" cy="22" rx="8" ry="13" transform="rotate(45 36 22)"/><ellipse cx="14" cy="36" rx="9" ry="13" transform="rotate(-55 14 36)"/><ellipse cx="39" cy="37" rx="9" ry="13" transform="rotate(55 39 37)"/><ellipse cx="20" cy="49" rx="8" ry="12" transform="rotate(-40 20 49)"/><ellipse cx="33" cy="49" rx="8" ry="12" transform="rotate(40 33 49)"/></g><path d="M12 57h30l-4 18H16z" fill="#1e513c"/><ellipse cx="27" cy="57" rx="15" ry="4" fill="#347656"/></svg></span><div class="pd-zone-title"><svg class="pd-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="7" width="16" height="14" rx="3"/><path d="M8 8V5a4 4 0 0 1 8 0v3"/></svg> PARA LLEVAR</div><div class="pd-take-grid" id="llevar-grid"></div></div>
+            <div class="pd-zone"><span class="pd-plant-left"><svg class="pd-plant" viewBox="0 0 54 80" aria-hidden="true"><path d="M27 58V13" stroke="#318a54" stroke-width="4"/><g fill="#36b96b" stroke="#79dd98" stroke-width=".5"><ellipse cx="17" cy="18" rx="8" ry="13" transform="rotate(-38 17 18)"/><ellipse cx="36" cy="22" rx="8" ry="13" transform="rotate(45 36 22)"/><ellipse cx="14" cy="36" rx="9" ry="13" transform="rotate(-55 14 36)"/><ellipse cx="39" cy="37" rx="9" ry="13" transform="rotate(55 39 37)"/><ellipse cx="20" cy="49" rx="8" ry="12" transform="rotate(-40 20 49)"/><ellipse cx="33" cy="49" rx="8" ry="12" transform="rotate(40 33 49)"/></g><path d="M12 57h30l-4 18H16z" fill="#1e513c"/><ellipse cx="27" cy="57" rx="15" ry="4" fill="#347656"/></svg></span><span class="pd-plant-right"><svg class="pd-plant" viewBox="0 0 54 80" aria-hidden="true"><path d="M27 58V13" stroke="#318a54" stroke-width="4"/><g fill="#36b96b" stroke="#79dd98" stroke-width=".5"><ellipse cx="17" cy="18" rx="8" ry="13" transform="rotate(-38 17 18)"/><ellipse cx="36" cy="22" rx="8" ry="13" transform="rotate(45 36 22)"/><ellipse cx="14" cy="36" rx="9" ry="13" transform="rotate(-55 14 36)"/><ellipse cx="39" cy="37" rx="9" ry="13" transform="rotate(55 39 37)"/><ellipse cx="20" cy="49" rx="8" ry="12" transform="rotate(-40 20 49)"/><ellipse cx="33" cy="49" rx="8" ry="12" transform="rotate(40 33 49)"/></g><path d="M12 57h30l-4 18H16z" fill="#1e513c"/><ellipse cx="27" cy="57" rx="15" ry="4" fill="#347656"/></svg></span><div class="pd-zone-title"><svg class="pd-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9h18l-2-5H5L3 9zm2 0-2 11m16-11 2 11M7 14h10"/></svg> MESAS DEL LOCAL</div><div class="pd-tables" id="mesas-grid"></div></div>
+          </div></div>
+          <div class="pd-legend"><span><i style="--dot:#61ed7a"></i>Libre</span><span><i style="--dot:#f16a77"></i>Ocupada</span><span><i style="--dot:#a77cf7"></i>Reservada</span><span><i style="--dot:#ffcf37"></i>Por cobrar</span><span id="pd-count"></span></div>
+        </section>
+        <aside class="pd-detail" id="pd-detail" aria-live="polite"></aside>
+      </div>
     </div>
 
     <!-- Vista de Pedido -->
     <div class="order-view" id="order-view">
         <div class="order-header">
             <button class="btn-back" onclick="showMesas()">← Mesas</button>
-            <h2>🍽️ <span id="order-mesa-name">Mesa 1</span></h2>
+            <h2><svg class="pd-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9h18l-2-5H5L3 9zm2 0-2 11m16-11 2 11M7 14h10"/></svg> <span id="order-mesa-name"></span></h2>
         </div>
 
         <div class="categories-bar" id="categories-bar"></div>
@@ -472,6 +468,7 @@
                     </div>
                 </div>
 
+                <div class="pd-draft" id="pd-draft"><div class="pd-draft-qty"><button id="pd-draft-minus" type="button" aria-label="Reducir cantidad">−</button><input id="pd-draft-qty" type="number" min="1" max="999" value="1" aria-label="Cantidad del siguiente producto"><button id="pd-draft-plus" type="button" aria-label="Aumentar cantidad">+</button></div><input id="pd-draft-note" type="text" maxlength="200" placeholder="Observación (opcional)..." aria-label="Observación del siguiente producto"></div>
                 <div class="order-items-scroll" id="order-items-list">
                     <p class="empty-order">Toca un producto para agregarlo</p>
                 </div>
@@ -534,6 +531,7 @@
     <script src="firebase-config.js"></script>
     <script src="tickets.js"></script>
     <script src="cash-rollout.js" ></script>
+    <script src="pedidos-ui.js"></script>
     <script src="cash-legacy.js"></script>
     <script src="cash-core.js"></script>
     <script src="mesero-cash-v2.js"></script>
