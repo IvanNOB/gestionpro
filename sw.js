@@ -7,7 +7,7 @@
 //   - Auto-actualización: skipWaiting + clients.claim inmediato
 // ==========================================
 
-const CACHE_NAME = 'gestionpro-v26';
+const CACHE_NAME = 'gestionpro-v28';
 const ASSETS_CACHE = 'gestionpro-assets-v26';
 
 // Archivos principales de la app (Network-First)
