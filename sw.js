@@ -7,8 +7,8 @@
 //   - Auto-actualización: skipWaiting + clients.claim inmediato
 // ==========================================
 
-const CACHE_NAME = 'gestionpro-v27';
-const ASSETS_CACHE = 'gestionpro-assets-v27';
+const CACHE_NAME = 'gestionpro-v26';
+const ASSETS_CACHE = 'gestionpro-assets-v26';
 
 // Archivos principales de la app (Network-First)
 const APP_FILES = [
@@ -32,7 +32,7 @@ const APP_FILES = [
     './cocina-styles.css',
     './app.js',
     './auth.js',
-    './mesero.js', './pedidos-ui.js', './pedidos.css',
+    './mesero.js',
     './cocina-app.js',
     './admin.js',
     './tickets.js',

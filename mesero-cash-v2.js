@@ -103,7 +103,7 @@ document.addEventListener('DOMContentLoaded', () => {
             renderMesas();
             // Aplicar restricciones según rol
             applyMeseroRoleRestrictions(activeRole);
-            PedidosUI.connect();
+            listenKitchenBadge();
         } else {
             window.location.href = 'login.html';
         }
@@ -159,6 +159,12 @@ async function loadData() {
     ordersSnap.docs.forEach(doc => {
         const data = doc.data();
         if (data.status && data.status !== 'completed') {
+            // Solo cargar pedidos de hoy
+            if (data.createdAt && data.createdAt.substring(0, 10) !== hoy) {
+                // Pedido de otro dia — eliminarlo automaticamente
+                userCollection('orders').doc(doc.id).delete().catch(() => {});
+                return;
+            }
             if (!orders[data.mesaId]) orders[data.mesaId] = { pending: [], tandas: [] };
             orders[data.mesaId].tandas.push({
                 docId: doc.id,
@@ -350,13 +356,102 @@ function generateTableSVG(capacity, isOccupied, shapeOverride) {
     return svg;
 }
 
-function renderMesas() { PedidosUI.render(); }
+function renderMesas() {
+    const mesasGrid = document.getElementById('mesas-grid');
+    const llevarGrid = document.getElementById('llevar-grid');
+    const activeRole = sessionStorage.getItem('activeRole');
+    
+    // --- PARA LLEVAR (separado) ---
+    if (llevarGrid && (activeRole === 'caja' || activeRole === 'owner')) {
+        const llevarKeys = Object.keys(orders).filter(k => k.startsWith('llevar_'));
+        let llevarHTML = '';
+        llevarKeys.forEach(key => {
+            const items = getMesaAllItems(key);
+            if (!items || items.length === 0) return;
+            const total = items.reduce((s, i) => s + (i.price * i.qty), 0);
+            const count = items.reduce((s, i) => s + i.qty, 0);
+            const clientName = key.replace('llevar_', '').replace(/_/g, ' ');
+            llevarHTML += `<div class="mesa-fp-card ocupada" onclick="openMesa('${key}')">
+                <div class="mesa-fp-badge">${count}</div>
+                <div class="mesa-fp-icon">🛍️</div>
+                <div class="mesa-fp-name">${esc(clientName)}</div>
+                <div class="mesa-fp-status ocupada">Para Llevar</div>
+                <div class="mesa-fp-total">${formatCurrency(total)}</div>
+            </div>`;
+        });
+        llevarHTML += `<div class="mesa-fp-card add-new" onclick="newLlevarOrder()">
+            <div class="mesa-fp-icon">➕</div>
+            <div class="mesa-fp-name">Nuevo</div>
+            <div class="mesa-fp-status">Para Llevar</div>
+        </div>`;
+        llevarGrid.innerHTML = llevarHTML;
+        llevarGrid.parentElement.querySelector('.section-title').style.display = 'block';
+    } else if (llevarGrid) {
+        llevarGrid.innerHTML = '';
+        llevarGrid.parentElement.querySelector('.section-title').style.display = 'none';
+    }
+    
+    // --- MESAS (Floor Plan Visual) ---
+    // Check if any mesa has position data — if so, use floor plan mode
+    const hasPositions = mesas.some(m => m.posX != null && m.posY != null);
+    
+    if (hasPositions) {
+        // Floor plan mode - absolute positioning
+        mesasGrid.classList.add('floor-plan-mode');
+        // Calculate max height needed
+        const maxY = Math.max(...mesas.map(m => (m.posY || 0) + 130), 400);
+        mesasGrid.style.minHeight = maxY + 'px';
+        
+        mesasGrid.innerHTML = mesas.map(m => {
+            const mesaItems = getMesaAllItems(m.id);
+            const hasOrder = mesaItems.length > 0;
+            const total = hasOrder ? getMesaTotal(m.id) : 0;
+            const itemCount = hasOrder ? getMesaItemCount(m.id) : 0;
+            const tandaCount = hasOrder ? getMesaTandaCount(m.id) : 0;
+            const statusClass = hasOrder ? 'ocupada' : 'libre';
+            const capacity = m.capacity || 4;
+            const tableSVG = generateTableSVG(capacity, hasOrder, m.shape);
+            const posX = m.posX != null ? m.posX : 0;
+            const posY = m.posY != null ? m.posY : 0;
+            
+            return `<div class="mesa-fp-card ${statusClass}" onclick="openMesa('${m.id}')" style="position:absolute;left:${posX}px;top:${posY}px;width:auto;min-width:100px;">
+                ${hasOrder ? `<div class="mesa-fp-badge">${itemCount}</div>` : ''}
+                <div class="mesa-fp-visual">${tableSVG}</div>
+                <div class="mesa-fp-name">${esc(m.name)}</div>
+                <div class="mesa-fp-status ${statusClass}">${hasOrder ? 'Ocupada' : 'Libre'}</div>
+                ${hasOrder ? `<div class="mesa-fp-total">${formatCurrency(total)}</div>` : `<div class="mesa-fp-capacity">${capacity} personas</div>`}
+            </div>`;
+        }).join('');
+    } else {
+        // Grid mode fallback (no positions saved)
+        mesasGrid.classList.remove('floor-plan-mode');
+        mesasGrid.style.minHeight = '';
+        
+        mesasGrid.innerHTML = mesas.map(m => {
+            const mesaItems = getMesaAllItems(m.id);
+            const hasOrder = mesaItems.length > 0;
+            const total = hasOrder ? getMesaTotal(m.id) : 0;
+            const itemCount = hasOrder ? getMesaItemCount(m.id) : 0;
+            const tandaCount = hasOrder ? getMesaTandaCount(m.id) : 0;
+            const statusClass = hasOrder ? 'ocupada' : 'libre';
+            const capacity = m.capacity || 4;
+            const tableSVG = generateTableSVG(capacity, hasOrder, m.shape);
+            
+            return `<div class="mesa-fp-card ${statusClass}" onclick="openMesa('${m.id}')">
+                ${hasOrder ? `<div class="mesa-fp-badge">${itemCount}</div>` : ''}
+                <div class="mesa-fp-visual">${tableSVG}</div>
+                <div class="mesa-fp-name">${esc(m.name)}</div>
+                <div class="mesa-fp-status ${statusClass}">${hasOrder ? 'Ocupada' : 'Libre'}</div>
+                ${hasOrder ? `<div class="mesa-fp-total">${formatCurrency(total)}</div>` : `<div class="mesa-fp-capacity">${capacity} personas</div>`}
+            </div>`;
+        }).join('');
+    }
+}
 
 function showMesas() {
     document.getElementById('mesas-view').style.display = 'block';
     document.getElementById('order-view').classList.remove('active');
     renderMesas();
-    PedidosUI.refreshMap();
 }
 
 // ==========================================
@@ -379,8 +474,6 @@ function openMesa(mesaId) {
     renderProducts();
     renderOrderItems();
     initProductSearch();
-    PedidosUI.resetDraft();
-    applyMeseroRoleRestrictions(sessionStorage.getItem('activeRole'));
 }
 
 function renderCategories() {
@@ -395,12 +488,12 @@ let searchTimeout = null;
 function initProductSearch() {
     const searchEl = document.getElementById('product-search');
     if (searchEl) {
-        searchEl.oninput = (e) => {
+        searchEl.addEventListener('input', (e) => {
             clearTimeout(searchTimeout);
             searchTimeout = setTimeout(() => {
                 renderProducts('', e.target.value.trim().toLowerCase());
             }, 200);
-        };
+        });
     }
 }
 
@@ -423,16 +516,16 @@ function renderProducts(category = '', search = '') {
         return;
     }
     grid.innerHTML = filtered.map(p => {
-        const hasImage = typeof p.image==='string' && p.image.trim();
+        const hasImage = p.image && p.image.trim();
         const imgHtml = hasImage 
             ? `<img src="${esc(p.image)}" style="width:100%;height:70px;object-fit:cover;border-radius:8px;margin-bottom:8px;" loading="lazy" onerror="this.style.display='none'">`
-            : '<div class="pd-product-placeholder" aria-label="Sin foto">'+PedidosUI.icon('bag')+'</div>';
+            : '';
         const stockClass = p.quantity <= 5 ? (p.quantity <= 0 ? 'out' : 'low') : '';
         const stockBadge = `<span style="font-size:0.6rem;font-weight:600;padding:2px 6px;border-radius:4px;${stockClass === 'out' ? 'background:rgba(239,68,68,0.15);color:#ef4444;' : stockClass === 'low' ? 'background:rgba(245,158,11,0.15);color:#f59e0b;' : 'background:rgba(255,255,255,0.06);color:var(--text-muted,#64748b);'}">${p.quantity} disp.</span>`;
-        return `<div class="product-btn with-image" onclick="addToOrder('${p.id}')">
+        return `<div class="product-btn ${hasImage ? 'with-image' : ''}" onclick="addToOrder('${p.id}')">
             ${imgHtml}
             <div class="prod-name">${esc(p.name)}</div>
-            <div class="prod-category">${esc(p.category)}</div>
+            <div style="font-size:0.65rem;color:var(--text-muted,#64748b);margin-bottom:6px;">${esc(p.category)}</div>
             <div style="display:flex;align-items:center;justify-content:space-between;gap:4px;">
                 <span class="prod-price">${formatCurrency(p.price)}</span>
                 ${stockBadge}
@@ -454,20 +547,17 @@ function addToOrder(productId) {
 
     // Validar stock disponible contra TODO lo que ya está en la mesa (pendiente + tandas enviadas)
     const qtyInMesa = getMesaAllItems(currentMesaId).filter(i => i.productId === productId).reduce((s, i) => s + i.qty, 0);
-    const draft=PedidosUI.draft();
-    if (qtyInMesa + draft.qty > product.quantity) {
+    if (qtyInMesa >= product.quantity) {
         showToast(`Sin stock de ${product.name}`, 'error');
         return;
     }
 
     const currentInPending = o.pending.find(i => i.productId === productId);
     if (currentInPending) {
-        currentInPending.qty+=draft.qty;
-        if(draft.note)currentInPending.notes=[currentInPending.notes,draft.note].filter(Boolean).join("; ").slice(0,400);
+        currentInPending.qty++;
     } else {
-        o.pending.push({ productId: product.id, name: product.name, price: product.price, cost: product.cost || 0, qty: draft.qty, ...(draft.note?{notes:draft.note}:{}) });
+        o.pending.push({ productId: product.id, name: product.name, price: product.price, cost: product.cost, qty: 1 });
     }
-    PedidosUI.resetDraft();
     renderOrderItems();
     showToast(`+ ${product.name}`, 'info');
 }
@@ -476,7 +566,6 @@ function changeQty(productId, delta) {
     const o = ensureMesaOrder(currentMesaId);
     const item = o.pending.find(i => i.productId === productId);
     if (!item) return;
-    if(delta>0){const product=products.find(p=>p.id===productId);const qty=getMesaAllItems(currentMesaId).filter(i=>i.productId===productId).reduce((sum,i)=>sum+i.qty,0);if(!product||qty+delta>product.quantity){showToast("Stock insuficiente","warning");return;}}
     item.qty += delta;
     if (item.qty <= 0) {
         o.pending = o.pending.filter(i => i.productId !== productId);
@@ -507,7 +596,6 @@ function renderOrderItems() {
     const grandTotal = allItems.reduce((s, i) => s + (i.price * i.qty), 0);
     const totalItems = allItems.reduce((s, i) => s + i.qty, 0);
     const pendingNumber = tandas.length + 1;
-    const draftEl=document.getElementById('pd-draft');if(draftEl)draftEl.hidden=pending.length>0;
 
     setText('order-count', totalItems);
     setText('order-total-value', formatCurrency(grandTotal));
@@ -565,7 +653,7 @@ function renderOrderItems() {
                 <div class="tanda-subtotal"><span>Subtotal</span><span>${formatCurrency(subtotalP)}</span></div>
             </div>`;
         }
-        tandasListEl.innerHTML = html || '<div class="pd-empty">'+PedidosUI.icon('cart')+'<b>Tu pedido está vacío</b><p>Toca un producto para agregarlo al pedido</p></div>';
+        tandasListEl.innerHTML = html || '<p class="empty-order">Toca un producto para iniciar el pedido</p>';
     }
 
     // Banner para solicitar autorización (si hay tandas ya enviadas y ninguna desbloqueada)
@@ -605,7 +693,7 @@ function renderOrderItems() {
                     <button class="qty-btn plus" onclick="changeQty('${i.productId}', 1)">+</button>
                 </div>
                 <span class="order-item-price">${formatCurrency(subtotal)}</span>
-                ${['owner','caja'].includes(sessionStorage.getItem('activeRole'))?`<button class="btn-charge-item" onclick="payIndividualItem('${i.productId}')" title="Cobrar solo este producto">💰 Cobrar</button>`:''}
+                <button class="btn-charge-item" onclick="payIndividualItem('${i.productId}')" title="Cobrar solo este producto">💰 Cobrar</button>
             </div>
         </div>`;
     }).join('');
@@ -650,7 +738,6 @@ async function sendOrder() {
         };
 
         await userCollection('orders').doc(docId).set(orderDoc);
-        PedidosUI.consumeReservation(orderDoc.mesaId);
 
         o.tandas.push({ docId, tandaNumber, items, status: 'active', createdAt: orderDoc.createdAt, unlocked: false });
         o.pending = [];
@@ -678,7 +765,6 @@ async function sendOrder() {
 
 let mesaPaymentBusy=false;
 function payOrder() {
-    if(!["owner","caja"].includes(sessionStorage.getItem("activeRole"))){showToast("Sin permiso para cobrar o dividir","warning");return;}
     if(mesaPaymentBusy)return;
     const mesaId=currentMesaId;
     const allItems = getMesaAllItems(currentMesaId);
@@ -918,7 +1004,6 @@ function clearCurrentOrder() {
 
 // Dividir cuenta (por cantidad de personas)
 function splitBill() {
-    if(!["owner","caja"].includes(sessionStorage.getItem("activeRole"))){showToast("Sin permiso para cobrar o dividir","warning");return;}
     const allItems = getMesaAllItems(currentMesaId);
     if (allItems.length === 0) { showToast('No hay pedido para dividir', 'error'); return; }
 
@@ -940,7 +1025,6 @@ function splitBill() {
 // COBRO INDIVIDUAL (pagar un item de la tanda pendiente)
 // ==========================================
 function payIndividualItem(productId) {
-    if(!["owner","caja"].includes(sessionStorage.getItem("activeRole"))){showToast("Sin permiso para cobrar o dividir","warning");return;}
     const o = orders[currentMesaId];
     if (!o) return;
     const item = o.pending.find(i => i.productId === productId);
@@ -1196,7 +1280,7 @@ async function confirmTransfer(targetMesaId) {
         else targetOrder.pending.push({ ...item });
     });
 
-    o.pending=[]; if(!o.tandas.length)delete orders[currentMesaId];
+    delete orders[currentMesaId];
 
     const overlay = document.getElementById('transfer-overlay');
     if (overlay) overlay.remove();
