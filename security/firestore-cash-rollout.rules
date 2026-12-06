@@ -1,0 +1,90 @@
+rules_version = '2';
+service cloud.firestore {
+ match /databases/{database}/documents {
+  function owner(uid) { return request.auth != null && request.auth.uid == uid; }
+  function admin() { return request.auth != null && request.auth.token.email_verified == true && request.auth.token.email == 'kalethcano0216@gmail.com'; }
+  function member(uid) { return owner(uid) || admin(); }
+  function statePath(uid) { return /databases/$(database)/documents/users/$(uid)/cashState/current; }
+  function openingPath(uid,id) { return /databases/$(database)/documents/users/$(uid)/cashOpenings/$(id); }
+  function movementPath(uid,id) { return /databases/$(database)/documents/users/$(uid)/cashMovements/$(id); }
+  function activeV2(uid) { return exists(statePath(uid)) && get(statePath(uid)).data.get('mode','legacy') == 'v2'; }
+  function activeId(uid) { return get(statePath(uid)).data.get('activeId',null); }
+  function linkedMovement(uid) {
+   let id = request.resource.data.get('cashOperationId','');
+   let path = movementPath(uid,id);
+   return id is string && id.size() > 0 && activeId(uid) != null && !exists(path) && existsAfter(path)
+     && getAfter(path).data.get('shiftId','') == activeId(uid)
+     && getAfter(path).data.get('status','posted') != 'cancelled'
+     && getAfter(openingPath(uid,activeId(uid))).data.version == get(openingPath(uid,activeId(uid))).data.version + 1;
+  }
+  function special(c) { return c in ['cashState','cashOpenings','cashCloses','cashMovements','cashSecurity','cashMembers','sales','expenses','returns','debts','deliveryOrders','quotes','orders']; }
+  match /users/{uid} {
+   allow get: if true;
+   allow list: if admin();
+   allow create, update, delete: if member(uid);
+   match /products/{id} { allow read: if true; allow write: if member(uid); }
+   match /{c}/{id} { allow read: if member(uid); allow write: if member(uid) && !special(c); }
+   match /{c}/{id}/{subcollection}/{subdoc}/{nested=**} { allow read, write: if member(uid) && !special(c); }
+   match /cashSecurity/{id} { allow read: if member(uid); allow write: if false; }
+   match /cashMembers/{id} { allow read: if member(uid); allow write: if false; }
+   match /cashState/{id} {
+    allow read: if member(uid);
+    // Activation and first opening are one atomic operation; never switch back silently.
+    allow create, update: if member(uid) && id == 'current' &&
+      ((!activeV2(uid) && request.resource.data.get('mode','legacy') != 'v2') ||
+       (request.resource.data.get('mode','legacy') == 'v2' &&
+        (activeV2(uid) || (request.resource.data.activeId is string &&
+          existsAfter(openingPath(uid,request.resource.data.activeId)) &&
+          getAfter(openingPath(uid,request.resource.data.activeId)).data.schema == 2 &&
+          getAfter(openingPath(uid,request.resource.data.activeId)).data.status == 'open'))));
+    allow delete: if member(uid) && !activeV2(uid);
+   }
+   match /cashOpenings/{id} {
+    allow read: if member(uid);
+    allow create: if member(uid) && (!activeV2(uid) ||
+       (request.resource.data.schema == 2 && getAfter(statePath(uid)).data.activeId == id));
+    allow update: if member(uid) && (!activeV2(uid) ||
+       (resource.data.get('schema',0)==2 && request.resource.data.schema==2 && activeId(uid)==id));
+    allow delete: if member(uid) && !activeV2(uid);
+   }
+   match /cashCloses/{id} {
+    allow read: if member(uid);
+    allow create: if member(uid) && (!activeV2(uid) ||
+      (request.resource.data.schema==2 && activeId(uid)==id && getAfter(statePath(uid)).data.activeId==null &&
+       getAfter(openingPath(uid,id)).data.status=='closed'));
+    allow update, delete: if member(uid) && !activeV2(uid);
+   }
+   match /cashMovements/{id} {
+    allow read: if member(uid);
+    allow create: if member(uid) && (!activeV2(uid) ||
+      request.resource.data.get('status','')=='cancelled' ||
+      (activeId(uid)!=null && request.resource.data.shiftId==activeId(uid)));
+    allow update, delete: if member(uid) && !activeV2(uid);
+   }
+   match /{c}/{id} {
+    allow create, update: if member(uid) && c in ['sales','expenses','returns'] && (!activeV2(uid) || linkedMovement(uid));
+    allow delete: if member(uid) && c in ['sales','expenses','returns'] && !activeV2(uid);
+   }
+   match /debts/{id} {
+    allow create: if member(uid) && (!activeV2(uid) || request.resource.data.get('paid',0)==0 || linkedMovement(uid));
+    allow update: if member(uid) && (!activeV2(uid) || request.resource.data.get('paid',0)==resource.data.get('paid',0) || linkedMovement(uid));
+    allow delete: if member(uid) && !activeV2(uid);
+   }
+   match /deliveryOrders/{id} {
+    allow create: if member(uid) && (!activeV2(uid) || request.resource.data.get('status','')!='entregado' || linkedMovement(uid));
+    allow update: if member(uid) && (!activeV2(uid) || (resource.data.get('status','')!='entregado' && request.resource.data.get('status','')!='entregado') || linkedMovement(uid));
+    allow delete: if member(uid) && (!activeV2(uid) || resource.data.get('status','')!='entregado');
+   }
+   match /quotes/{id} {
+    allow create: if member(uid) && (!activeV2(uid) || request.resource.data.get('status','')!='convertida' || linkedMovement(uid));
+    allow update: if member(uid) && (!activeV2(uid) || (resource.data.get('status','')!='convertida' && request.resource.data.get('status','')!='convertida') || linkedMovement(uid));
+    allow delete: if member(uid) && (!activeV2(uid) || resource.data.get('status','')!='convertida');
+   }
+   match /orders/{id} {
+    allow create, update: if member(uid) && (!activeV2(uid) || request.resource.data.get('status','')!='completed' || linkedMovement(uid));
+    // Kitchen uses delete when marking orders served, not a financial operation.
+    allow delete: if member(uid);
+   }
+  }
+ }
+}

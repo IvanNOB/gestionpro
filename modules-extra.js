@@ -222,25 +222,33 @@ function renderPOSCart() {
     if (totalHidden) totalHidden.textContent = formatCurrency(total);
 }
 
-let posPaymentBusy=false;
 async function processPOSSale() {
-    if(posPaymentBusy)return;
-    if(!posCart.length){showToast('Carrito vacío','error');return;}
-    posPaymentBusy=true;
-    try{
-        const method=document.getElementById('pos-method-page')?.value||'Efectivo',client=document.getElementById('pos-client-input')?.value?.trim()||'',discount=Number(document.getElementById('pos-discount-input')?.value||0);
-        const lines=CashCore.discountLines(posCart.map(item=>({id:generateId(),productId:item.productId,productName:item.name,quantity:item.qty,price:item.price,cost:item.cost||0,total:item.price*item.qty,profit:(item.price-(item.cost||0))*item.qty,client,method,notes:'Venta POS',date:new Date().toISOString(),soldBy:CashCore.actor()})),discount);
-        await CashCore.sales(lines,{prepare:tx=>CashCore.stock(tx,lines,recipes)});
-        sales.push(...lines);
-        CashCore.applyLocalStock(lines,products,recipes,insumos);
-        const total=lines.reduce((a,l)=>a+l.total,0);
-        posCart=[];for(const id of ['pos-discount-input','pos-client-input']){const e=document.getElementById(id);if(e)e.value=id==='pos-discount-input'?'0':'';}
-        AppCache.invalidateBusinessData();renderPOSCart();renderPOSProducts();renderAll();
-        showToast('Venta POS: '+formatCurrency(total),'success');
-    }catch(e){showToast(e.message,'error');}finally{posPaymentBusy=false;}
+    if (posCart.length === 0) { showToast('Carrito vacío', 'error'); return; }
+    const method = document.getElementById('pos-method-page')?.value || document.getElementById('pos-method')?.value || 'Efectivo';
+    const client = document.getElementById('pos-client-input')?.value?.trim() || '';
+    const discount = parseFloat(document.getElementById('pos-discount-input')?.value) || 0;
+    
+    for (const item of posCart) {
+        const sale = { id: generateId(), productId: item.productId, productName: item.name, quantity: item.qty, price: item.price, cost: item.cost, discount: 0, discountAmount: 0, total: item.price * item.qty, profit: (item.price - item.cost) * item.qty, client: client, method, notes: 'Venta POS', date: new Date().toISOString(), soldBy: sessionStorage.getItem('activeEmployee') || 'Dueño' };
+        sales.push(sale);
+        await saveSale(sale);
+        const product = products.find(p => p.id === item.productId);
+        if (product) { product.quantity -= item.qty; await saveProduct(product); }
+    }
+    const total = posCart.reduce((s, i) => s + (i.price * i.qty), 0) - discount;
+    showToast(`💰 Venta POS: ${formatCurrency(total)}`, 'success');
+    if (navigator.vibrate) navigator.vibrate([100, 50, 100]);
+    posCart = [];
+    if (document.getElementById('pos-discount-input')) document.getElementById('pos-discount-input').value = '0';
+    if (document.getElementById('pos-client-input')) document.getElementById('pos-client-input').value = '';
+    renderPOSCart();
+    renderPOSProducts();
+    renderAll();
 }
-// ==========================================
 
+
+
+// ==========================================
 // #3 AGENDA DE CITAS
 // ==========================================
 let appointments = [];
@@ -334,20 +342,17 @@ async function addDebt() {
 }
 
 async function payDebt(id) {
-    const debt=debts.find(d=>d.id===id);if(!debt)return;
-    const remaining=debt.amount-debt.paid;
-    const result=await showModal({title:'Abono de '+debt.client,fields:[{label:'Monto del abono',type:'number',defaultValue:remaining,min:1},{label:'Método',type:'select',options:CashCore.methods.map(m=>({value:m,label:m})),defaultValue:'Efectivo'}],confirmText:'Registrar abono'});
-    if(!result)return;const [amount,method]=result;
-    if(amount<=0||amount>remaining){showToast('Monto mayor al saldo o inválido','error');return;}
-    try{
-        let updated;
-        await CashCore.movement('abono',amount,method,'Abono de '+debt.client,{prepare:async tx=>{
-            const d=(await tx.get(userCollection('debts').doc(id))).data();if(!d||amount>d.amount-d.paid)throw new Error('El saldo cambió; actualiza');
-            updated={paid:d.paid+amount,status:d.paid+amount>=d.amount?'pagado':'pendiente'};
-            return [{collection:'debts',id,update:true,data:updated}];
-        }});
-        Object.assign(debt,updated);renderDebts();showToast('Abono registrado','success');
-    }catch(e){showToast(e.message,'error');}
+    const debt = debts.find(d => d.id === id);
+    if (!debt) return;
+    const remaining = debt.amount - debt.paid;
+    const result = await showPrompt(`Abono de ${debt.client}`, `Debe: ${formatCurrency(remaining)}`, remaining, 'number');
+    if (!result || parseFloat(result) <= 0) return;
+    const amount = parseFloat(result);
+    debt.paid += amount;
+    if (debt.paid >= debt.amount) debt.status = 'pagado';
+    await firestoreOperation(() => userCollection('debts').doc(id).update({ paid: debt.paid, status: debt.status }));
+    renderDebts();
+    showToast(debt.status === 'pagado' ? `✅ ${debt.client} pagó todo` : `${debt.client} abonó ${formatCurrency(amount)}`, 'success');
 }
 
 function renderDebts() {
@@ -770,16 +775,27 @@ async function addCombo() {
     showToast(`Combo "${name}" creado ($${Math.round(price).toLocaleString('es-CO')})`, 'success');
 }
 
-let comboBusy=false;
-async function sellCombo(id){
-    const combo=combos.find(c=>c.id===id);if(!combo||comboBusy)return;comboBusy=true;
-    try{
-        const method=document.getElementById('pos-method-page')?.value||'Efectivo';
-        const sale={id:generateId(),productId:'combo_'+combo.id,productName:'Combo '+combo.name,quantity:1,price:combo.price,cost:combo.totalCost||0,total:combo.price,profit:combo.profit??combo.price-(combo.totalCost||0),client:'',method,notes:'Combo',date:new Date().toISOString(),soldBy:CashCore.actor()};
-        const stockLines=combo.items.filter(i=>i.productId).map(i=>({productId:i.productId,quantity:i.qty||1}));
-        await CashCore.sales([sale],{prepare:tx=>CashCore.stock(tx,stockLines,recipes)});
-        sales.push(sale);CashCore.applyLocalStock(stockLines,products,recipes,insumos);AppCache.invalidateBusinessData();renderAll();showToast('Combo vendido: '+formatCurrency(combo.price),'success');
-    }catch(e){showToast(e.message,'error');}finally{comboBusy=false;}
+async function sellCombo(id) {
+    const combo = combos.find(c => c.id === id);
+    if (!combo) return;
+    const method = document.getElementById('pos-method')?.value || 'Efectivo';
+
+    // Registrar como venta
+    const sale = { id: generateId(), productId: 'combo_' + combo.id, productName: '🎁 ' + combo.name, quantity: 1, price: combo.price, cost: combo.totalCost, discount: 0, discountAmount: 0, total: combo.price, profit: combo.profit, client: '', method, notes: 'Combo', date: new Date().toISOString(), soldBy: sessionStorage.getItem('activeEmployee') || 'Dueño' };
+    sales.push(sale);
+    await saveSale(sale);
+
+    // Descontar stock de cada producto del combo
+    for (const item of combo.items) {
+        if (item.productId) {
+            const product = products.find(p => p.id === item.productId);
+            if (product && product.quantity > 0) { product.quantity--; await saveProduct(product); }
+        }
+    }
+
+    if (navigator.vibrate) navigator.vibrate(100);
+    showToast(`💰 Combo "${combo.name}" vendido: ${formatCurrency(combo.price)}`, 'success');
+    renderAll();
 }
 
 async function deleteCombo(id) {
@@ -855,15 +871,34 @@ async function addQuote() {
     showToast(`Cotización para "${client}" creada: ${formatCurrency(total)}`, 'success');
 }
 
-async function convertQuoteToSale(id){
-    const quote=quotes.find(q=>q.id===id);if(!quote||quote.status==='convertida')return;
-    const methodResult=await showModal({title:'Convertir cotización en venta',fields:[{label:'Método de pago',type:'select',defaultValue:'Efectivo',options:CashCore.methods.map(m=>({value:m,label:m}))}],confirmText:'Cobrar'});if(!methodResult)return;
-    const method=methodResult[0];
-    const lines=quote.items.map((item,i)=>{const product=products.find(p=>p.name===item.name);const cost=product?.cost||0;return {id:'quote_'+id+'_'+i,productId:product?.id||'',productName:item.name,quantity:item.qty,price:item.price,cost,total:item.price*item.qty,profit:(item.price-cost)*item.qty,client:quote.client,method,notes:'Desde cotización',date:new Date().toISOString(),soldBy:CashCore.actor()};});
-    try{
-        await CashCore.sales(lines,{id:'quote_'+id,prepare:async tx=>{const q=(await tx.get(userCollection('quotes').doc(id))).data();if(!q||q.status==='convertida')throw new Error('Cotización ya convertida');return [...await CashCore.stock(tx,lines,recipes),{collection:'quotes',id,update:true,data:{status:'convertida'}}];}});
-        quote.status='convertida';sales.push(...lines);CashCore.applyLocalStock(lines,products,recipes,insumos);AppCache.invalidateBusinessData();renderQuotes();renderAll();showToast('Cotización convertida en venta','success');
-    }catch(e){showToast(e.message,'error');}
+async function convertQuoteToSale(id) {
+    const quote = quotes.find(q => q.id === id);
+    if (!quote) return;
+    const methodResult = await showModal({
+        title: '💰 Convertir Cotización en Venta',
+        fields: [{ label: 'Método de pago', type: 'select', defaultValue: 'Efectivo', options: [
+            { value: 'Efectivo', label: '💵 Efectivo' },
+            { value: 'Tarjeta', label: '💳 Tarjeta' },
+            { value: 'Transferencia', label: '🏦 Transferencia' }
+        ]}],
+        confirmText: '💰 Cobrar'
+    });
+    if (!methodResult) return;
+    const method = methodResult[0];
+
+    for (const item of quote.items) {
+        const product = products.find(p => p.name === item.name);
+        const sale = { id: generateId(), productId: product?.id || '', productName: item.name, quantity: item.qty, price: item.price, cost: product?.cost || 0, discount: 0, discountAmount: 0, total: item.price * item.qty, profit: (item.price - (product?.cost || 0)) * item.qty, client: quote.client, method, notes: 'Desde cotización', date: new Date().toISOString(), soldBy: sessionStorage.getItem('activeEmployee') || 'Dueño' };
+        sales.push(sale);
+        await saveSale(sale);
+        if (product) { product.quantity = Math.max(0, product.quantity - item.qty); await saveProduct(product); }
+    }
+
+    quote.status = 'convertida';
+    await firestoreOperation(() => userCollection('quotes').doc(id).update({ status: 'convertida' }));
+    renderQuotes();
+    renderAll();
+    showToast(`Cotización convertida en venta: ${formatCurrency(quote.total)}`, 'success');
 }
 
 function printQuote(id) {
@@ -1122,21 +1157,70 @@ _Generado por GestiónPro_`;
 // ==========================================
 // DEVOLUCIONES PARCIALES
 // ==========================================
-async function partialReturn(){
-    const id=await showPrompt('Devolución','ID exacto de la venta (historial)','', 'text');if(!id)return;
-    const sale=sales.find(s=>s.id===id&&!s.voided);if(!sale){showToast('Venta no encontrada o anulada','error');return;}
-    const result=await showModal({title:'Devolver '+sale.productName,fields:[{label:'Unidades (máximo '+sale.quantity+')',type:'number',defaultValue:1,min:1},{label:'Motivo',type:'text',defaultValue:'Devolución del cliente'},{label:'Método de reembolso',type:'select',defaultValue:sale.method||'Efectivo',options:CashCore.methods.map(m=>({value:m,label:m}))}],confirmText:'Procesar'});
-    if(!result)return;const [qty,reason,method]=result;
-    if(!Number.isInteger(qty)||qty<=0||qty>sale.quantity){showToast('Cantidad inválida','error');return;}
-    const amount=CashCore.money(sale.total*qty/sale.quantity),profit=CashCore.money((sale.profit||0)*qty/sale.quantity),rid=CashCore.key();
-    const r={id:rid,saleId:sale.id,productId:sale.productId,productName:sale.productName,quantity:qty,amount,reason,method,originalSaleDate:sale.date,date:new Date().toISOString(),processedBy:CashCore.actor()};
-    try{let next;await CashCore.movement('devolucion',amount,method,reason,{id:'return_'+rid,profit,records:[{collection:'returns',id:rid,data:r}],prepare:async tx=>{
-        const fresh=(await tx.get(userCollection('sales').doc(sale.id))).data();if(!fresh||fresh.voided||fresh.quantity!==sale.quantity||fresh.total!==sale.total)throw new Error('La venta cambió; actualiza');
-        next=qty===fresh.quantity?{voided:true,voidedAt:new Date().toISOString()}:{quantity:fresh.quantity-qty,total:CashCore.money(fresh.total-amount),profit:CashCore.money(fresh.profit-profit),discountAmount:CashCore.money((fresh.discountAmount||0)*(fresh.quantity-qty)/fresh.quantity)};
-        return [{collection:'sales',id:sale.id,update:true,data:next},...await CashCore.stock(tx,[{productId:sale.productId,quantity:-qty}],recipes)];
-    }});
-    Object.assign(sale,next);CashCore.applyLocalStock([{productId:sale.productId,quantity:-qty}],products,recipes,insumos);AppCache.invalidateBusinessData();renderAll();loadReturns();showToast('Devolución registrada','success');
-    }catch(e){showToast(e.message,'error');}
+async function partialReturn() {
+    const saleIdResult = await showPrompt('↩️ Devolución', 'Nombre del producto vendido a devolver', '', 'text');
+    if (!saleIdResult) return;
+
+    // Buscar la venta por nombre de producto
+    const matchingSales = sales.filter(s => s.productName && s.productName.toLowerCase().includes(saleIdResult.toLowerCase()) && !s.voided);
+    if (matchingSales.length === 0) { showToast('No se encontró la venta', 'error'); return; }
+
+    const sale = matchingSales[0]; // La más reciente
+    const maxQty = sale.quantity;
+    const returnResult = await showModal({
+        title: `↩️ Devolver: ${sale.productName}`,
+        fields: [
+            { label: `Unidades a devolver (máx: ${maxQty})`, placeholder: '1', type: 'number', defaultValue: '1', min: 1 },
+            { label: 'Motivo', placeholder: 'Ej: Producto defectuoso', type: 'text', defaultValue: 'Devolución del cliente' }
+        ],
+        confirmText: 'Procesar'
+    });
+    if (!returnResult) return;
+    const returnQty = parseInt(returnResult[0]);
+    if (!returnQty || returnQty <= 0 || returnQty > maxQty) { showToast('Cantidad inválida', 'error'); return; }
+
+    const returnAmount = (sale.price * returnQty) - (sale.discountAmount ? (sale.discountAmount / sale.quantity) * returnQty : 0);
+    const reason = returnResult[1] || 'Devolución';
+
+    // Crear registro de devolución
+    const returnDoc = {
+        id: generateId(),
+        saleId: sale.id,
+        productId: sale.productId,
+        productName: sale.productName,
+        quantity: returnQty,
+        amount: Math.round(returnAmount * 100) / 100,
+        reason,
+        originalSaleDate: sale.date,
+        date: new Date().toISOString(),
+        processedBy: sessionStorage.getItem('activeEmployee') || 'Dueño'
+    };
+
+    await firestoreOperation(() => userCollection('returns').doc(returnDoc.id).set(returnDoc));
+
+    // Devolver stock al producto
+    const product = products.find(p => p.id === sale.productId);
+    if (product) {
+        product.quantity += returnQty;
+        await saveProduct(product);
+    }
+
+    // Si devolvió todo, marcar venta como anulada
+    if (returnQty === maxQty) {
+        sale.voided = true;
+        sale.voidedAt = new Date().toISOString();
+        await firestoreOperation(() => userCollection('sales').doc(sale.id).update({ voided: true, voidedAt: sale.voidedAt }));
+    } else {
+        // Actualizar la venta con la cantidad reducida
+        sale.quantity -= returnQty;
+        sale.total = sale.price * sale.quantity;
+        sale.profit = (sale.price - sale.cost) * sale.quantity;
+        await firestoreOperation(() => userCollection('sales').doc(sale.id).update({ quantity: sale.quantity, total: sale.total, profit: sale.profit }));
+    }
+
+    renderAll();
+    loadReturns();
+    showToast(`✅ Devolución: ${returnQty}x ${sale.productName} (${formatCurrency(returnAmount)})`, 'success');
 }
 
 let returns = [];
@@ -1169,11 +1253,78 @@ function renderReturns() {
 // ==========================================
 // APERTURA DE CAJA
 // ==========================================
-function openCashRegister(){document.querySelector('[data-section=cashclose]')?.click();}
-function loadCashOpenings(){return CashUI.refresh();}
-function renderCashOpening(){CashUI.renderOpening();}
-// ==========================================
+let cashOpenings = [];
 
+async function openCashRegister() {
+    const result = await showModal({
+        title: '🔓 Abrir Caja',
+        fields: [
+            { label: 'Monto base inicial ($)', placeholder: '0', type: 'number', defaultValue: '0', min: 0 },
+            { label: 'Turno', type: 'select', defaultValue: 'mañana', options: [
+                { value: 'mañana', label: '☀️ Mañana' },
+                { value: 'noche', label: '🌙 Noche' },
+                { value: 'todo', label: '📊 Todo el día' }
+            ]}
+        ],
+        confirmText: '🔓 Abrir Caja'
+    });
+    if (!result) return;
+    const [amount, shift] = result;
+    if (isNaN(amount)) return;
+
+    const opening = {
+        id: generateId(),
+        amount,
+        shift,
+        openedBy: sessionStorage.getItem('activeEmployee') || 'Dueño',
+        date: new Date().toISOString().split('T')[0],
+        time: new Date().toISOString()
+    };
+
+    cashOpenings.push(opening);
+    await firestoreOperation(() => userCollection('cashOpenings').doc(opening.id).set(opening));
+    renderCashOpening();
+    showToast(`✅ Caja abierta con ${formatCurrency(amount)} (${shift})`, 'success');
+}
+
+async function loadCashOpenings() {
+    if (!currentUser) return;
+    try {
+        const today = new Date().toISOString().split('T')[0];
+        const snap = await userCollection('cashOpenings').orderBy('time', 'desc').limit(5).get();
+        cashOpenings = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+        renderCashOpening();
+    } catch (e) {}
+}
+
+function renderCashOpening() {
+    const container = document.getElementById('cash-opening-info');
+    if (!container) return;
+    const today = new Date().toISOString().split('T')[0];
+    const todayOpenings = cashOpenings.filter(o => o.date === today);
+
+    if (todayOpenings.length === 0) {
+        container.innerHTML = `
+            <div style="background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:14px;text-align:center;">
+                <p style="color:var(--text-light);margin-bottom:10px;">⚠️ No se ha abierto caja hoy</p>
+                <button class="btn btn-sm btn-primary" onclick="openCashRegister()">🔓 Abrir Caja</button>
+            </div>`;
+        return;
+    }
+
+    container.innerHTML = todayOpenings.map(o => `
+        <div style="display:flex;justify-content:space-between;align-items:center;padding:10px;background:var(--bg);border:1px solid var(--border);border-radius:10px;margin-bottom:6px;">
+            <div>
+                <strong>🔓 Caja abierta</strong>
+                <div style="font-size:0.8rem;color:var(--text-light);">${esc(o.shift)} — ${esc(o.openedBy)} — ${new Date(o.time).toLocaleTimeString('es-CO', {hour:'2-digit',minute:'2-digit'})}</div>
+            </div>
+            <span style="font-weight:700;color:var(--success);">${formatCurrency(o.amount)}</span>
+        </div>`).join('');
+}
+
+
+
+// ==========================================
 // PEDIDOS PARA LLEVAR / DELIVERY
 // ==========================================
 let deliveryOrders = [];
@@ -1230,17 +1381,39 @@ async function newDeliveryOrder() {
     showToast(`📦 Pedido ${type === 'delivery' ? 'domicilio' : 'para llevar'}: ${client} (${formatCurrency(order.total)})`, 'success');
 }
 
-async function updateDeliveryStatus(id,newStatus){
-    const order=deliveryOrders.find(o=>o.id===id);if(!order||order.status==='entregado')return;
-    try{
-        if(newStatus!=='entregado'){await userCollection('deliveryOrders').doc(id).update({status:newStatus,updatedAt:new Date().toISOString()});order.status=newStatus;renderDeliveryOrders();return;}
-        const result=await showModal({title:'Cobrar pedido',fields:[{label:'Método de pago',type:'select',defaultValue:'Efectivo',options:CashCore.methods.map(m=>({value:m,label:m}))}],confirmText:'Cobrar'});
-        if(!result)return;const method=result[0];
-        const lines=order.items.map((item,i)=>({id:'delivery_'+id+'_'+i,productId:item.productId||'',productName:item.name,quantity:item.qty,price:item.price,cost:item.cost||0,total:item.price*item.qty,profit:(item.price-(item.cost||0))*item.qty,client:order.client,method,notes:order.type==='delivery'?'Domicilio':'Para llevar',date:new Date().toISOString(),soldBy:CashCore.actor()}));
-        if(order.deliveryFee>0)lines.push({id:'delivery_'+id+'_fee',productId:'',productName:'Servicio de domicilio',quantity:1,price:order.deliveryFee,cost:0,total:order.deliveryFee,profit:order.deliveryFee,client:order.client,method,notes:'Domicilio',date:new Date().toISOString(),soldBy:CashCore.actor()});
-        await CashCore.sales(lines,{id:'delivery_'+id,prepare:async tx=>{const d=(await tx.get(userCollection('deliveryOrders').doc(id))).data();if(!d||d.status==='entregado')throw new Error('Pedido ya cobrado');return [...await CashCore.stock(tx,lines,recipes),{collection:'deliveryOrders',id,update:true,data:{status:'entregado',updatedAt:new Date().toISOString()}}];}});
-        order.status='entregado';sales.push(...lines);CashCore.applyLocalStock(lines,products,recipes,insumos);AppCache.invalidateBusinessData();renderAll();renderDeliveryOrders();showToast('Pedido cobrado','success');
-    }catch(e){showToast(e.message,'error');}
+async function updateDeliveryStatus(id, newStatus) {
+    const order = deliveryOrders.find(o => o.id === id);
+    if (!order) return;
+    order.status = newStatus;
+    await firestoreOperation(() => userCollection('deliveryOrders').doc(id).update({ status: newStatus, updatedAt: new Date().toISOString() }));
+
+    // Si se entrega, registrar como venta
+    if (newStatus === 'entregado') {
+        const methodResult = await showModal({
+            title: '💰 Cobrar Pedido',
+            fields: [{ label: 'Método de pago', type: 'select', defaultValue: 'Efectivo', options: [
+                { value: 'Efectivo', label: '💵 Efectivo' },
+                { value: 'Tarjeta', label: '💳 Tarjeta' },
+                { value: 'Transferencia', label: '🏦 Transferencia' }
+            ]}],
+            confirmText: '💰 Cobrar'
+        });
+        const method = methodResult ? methodResult[0] : 'Efectivo';
+        for (const item of order.items) {
+            const sale = { id: generateId(), productId: item.productId, productName: item.name, quantity: item.qty, price: item.price, cost: item.cost, discount: 0, discountAmount: 0, total: item.price * item.qty, profit: (item.price - item.cost) * item.qty, client: order.client, method, notes: order.type === 'delivery' ? 'Domicilio' : 'Para llevar', date: new Date().toISOString(), soldBy: sessionStorage.getItem('activeEmployee') || 'Dueño' };
+            sales.push(sale);
+            await saveSale(sale);
+            const product = products.find(p => p.id === item.productId);
+            if (product) { product.quantity = Math.max(0, product.quantity - item.qty); await saveProduct(product); }
+        }
+        if (navigator.vibrate) navigator.vibrate([100, 50, 100]);
+        showToast(`✅ Pedido entregado y cobrado: ${formatCurrency(order.total)}`, 'success');
+        renderAll();
+    } else {
+        const labels = { preparando: '👨‍🍳 Preparando', listo: '✅ Listo para entregar' };
+        showToast(labels[newStatus] || newStatus, 'info');
+    }
+    renderDeliveryOrders();
 }
 
 async function loadDeliveryOrders() {

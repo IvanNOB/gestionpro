@@ -13,8 +13,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: node --test tests/cash-core.test.cjs tests/cash-access.test.cjs tests/cash-legacy.test.cjs
-      - run: for f in app.js mesero.js modules-extra.js cash-core.js cash-legacy.js cash-ui.js; do node --check "$f" || exit 1; done
+      - run: node --test tests/cash-core.test.cjs tests/cash-access.test.cjs tests/cash-legacy.test.cjs tests/cash-rollout.test.cjs
+      - run: for f in app.js mesero.js modules-extra.js cash-core.js cash-legacy.js cash-ui.js cash-rollout.js cash-start.js app-cash-v2.js mesero-cash-v2.js modules-extra-cash-v2.js; do node --check "$f" || exit 1; done
   browser:
     runs-on: ubuntu-24.04
     steps:
@@ -45,4 +45,4 @@ jobs:
           java-version: '21'
       - run: npm install --no-save firebase@11.10.0 firebase-admin@13.4.0 firebase-tools@14.7.0 @firebase/rules-unit-testing@4.0.1
       - run: node functions/prepare.cjs
-      - run: npx firebase emulators:exec --only firestore --project demo-gestionpro-cash --config firebase.cash-emulator.json "node --test --test-concurrency=1 tests/cash-emulator.test.cjs tests/cash-secure-emulator.test.cjs tests/firestore-tenant-rules.test.cjs"
+      - run: npx firebase emulators:exec --only firestore --project demo-gestionpro-cash --config firebase.cash-emulator.json "node --test --test-concurrency=1 tests/cash-emulator.test.cjs tests/cash-secure-emulator.test.cjs tests/firestore-tenant-rules.test.cjs tests/firestore-cash-rollout.test.cjs"
