@@ -25,3 +25,5 @@ test('existing page loads shared new dashboard without activation link',()=>{
  assert.match(html,/cash-compat\.js/);assert.match(html,/cash-ui\.js/);assert.match(app,/function renderCashClose\(\)\{ CashUI.refresh\(\); \}/);assert.doesNotMatch(app,/CashRollout\?\.offer/);
  assert.match(r('modules-extra.js'),/function openCashRegister\(\)\{ document.querySelector/);
 });
+
+test('a stale historic close without an opening does not accumulate months of sales',()=>{const p=compat.activePeriod({id:'old',closedAt:'2026-09-01T04:02:01.856Z'},null,{date:'2026-09-02T10:00:00Z'},'2026-12-05T23:00:00Z');assert.equal(p.start,'2026-12-05T05:00:00.000Z');assert.equal(p.unanchored,true);assert.equal(p.inclusive,true);});
