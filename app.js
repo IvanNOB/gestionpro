@@ -2279,10 +2279,6 @@ function calcBreakEven() {
 // CIERRE DE CAJA DIARIO
 // Reglas: solo datos del dia actual, nunca acumula, historial permanente
 // ==========================================
-let cashCloseHistoryCache = [];
-
-function initCashClose() { renderCashClose(); loadCashCloseHistory(); }
-
 function getDailyData(dateStr) {
     const daySales = (sales || []).filter(s => s && s.date && localDateStr(s.date) === dateStr);
     let totalVentas = 0, totalGanancia = 0, totalUnidades = 0;
@@ -2295,49 +2291,8 @@ function getDailyData(dateStr) {
     return { ventas: daySales.length, totalVentas, totalGanancia, totalUnidades, metodos, totalGastos, top5 };
 }
 
-function renderCashClose() {
-    const container = document.getElementById('cashclose-container'); if (!container) return;
-    const hoy = localDateStr(new Date());
-    const d = getDailyData(hoy);
-    const fecha = new Date(hoy+'T12:00:00').toLocaleDateString('es-CO',{weekday:'long',day:'numeric',month:'long'});
-    const totalMax = Math.max(d.totalVentas, 1);
-    const pE = Math.round((d.metodos.Efectivo/totalMax)*100), pT = Math.round((d.metodos.Tarjeta/totalMax)*100), pTr = Math.round((d.metodos.Transferencia/totalMax)*100);
-    container.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;"><div><h2 style="font-size:1.15rem;font-weight:800;margin:0;">🧾 Cierre de Caja</h2><p style="font-size:0.7rem;color:var(--text-muted);margin:2px 0 0;text-transform:capitalize;">'+fecha+' · <span style="opacity:0.75;">se reinicia solo a medianoche</span></p></div></div>'
-    +'<div style="background:linear-gradient(135deg,#4F46E5,#7C3AED,#9333EA);color:white;border-radius:14px;padding:20px;margin-bottom:12px;position:relative;overflow:hidden;"><div style="position:absolute;top:-20px;right:-20px;width:90px;height:90px;background:rgba(255,255,255,0.05);border-radius:50%;"></div><div style="font-size:0.58rem;font-weight:700;letter-spacing:1.5px;opacity:0.7;">TOTAL VENDIDO HOY</div><div style="font-family:\'JetBrains Mono\',monospace;font-size:2rem;font-weight:800;margin:4px 0;">'+formatCurrency(d.totalVentas)+'</div><div style="font-size:0.76rem;opacity:0.85;">📋 '+d.ventas+' pedidos · 📦 '+d.totalUnidades+' unidades</div></div>'
-    +'<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-bottom:12px;"><div style="background:var(--card-bg);border:1px solid var(--border);border-radius:10px;padding:12px;text-align:center;"><div style="font-size:1.4rem;">💰</div><div style="font-family:\'JetBrains Mono\',monospace;font-size:0.9rem;font-weight:800;color:var(--success);">'+formatCurrency(d.totalGanancia)+'</div><div style="font-size:0.6rem;color:var(--text-muted);margin-top:2px;">GANANCIA</div></div><div style="background:var(--card-bg);border:1px solid var(--border);border-radius:10px;padding:12px;text-align:center;"><div style="font-size:1.4rem;">💸</div><div style="font-family:\'JetBrains Mono\',monospace;font-size:0.9rem;font-weight:800;color:var(--danger);">'+formatCurrency(d.totalGastos)+'</div><div style="font-size:0.6rem;color:var(--text-muted);margin-top:2px;">GASTOS</div></div><div style="background:var(--card-bg);border:1px solid var(--border);border-radius:10px;padding:12px;text-align:center;"><div style="font-size:1.4rem;">📈</div><div style="font-family:\'JetBrains Mono\',monospace;font-size:0.9rem;font-weight:800;color:var(--primary);">'+formatCurrency(d.totalVentas-d.totalGastos)+'</div><div style="font-size:0.6rem;color:var(--text-muted);margin-top:2px;">NETO</div></div></div>'
-    +'<div style="background:var(--card-bg);border:1px solid var(--border);border-radius:12px;padding:14px;margin-bottom:12px;"><div style="font-size:0.8rem;font-weight:700;margin-bottom:10px;">💳 Metodos de pago</div><div style="margin-bottom:8px;"><div style="display:flex;justify-content:space-between;font-size:0.78rem;margin-bottom:3px;"><span>💵 Efectivo</span><b style="font-family:\'JetBrains Mono\',monospace;">'+formatCurrency(d.metodos.Efectivo)+'</b></div><div style="height:5px;background:var(--border);border-radius:3px;overflow:hidden;"><div style="height:100%;width:'+pE+'%;background:#10b981;border-radius:3px;transition:width 0.4s;"></div></div></div><div style="margin-bottom:8px;"><div style="display:flex;justify-content:space-between;font-size:0.78rem;margin-bottom:3px;"><span>💳 Tarjeta</span><b style="font-family:\'JetBrains Mono\',monospace;">'+formatCurrency(d.metodos.Tarjeta)+'</b></div><div style="height:5px;background:var(--border);border-radius:3px;overflow:hidden;"><div style="height:100%;width:'+pT+'%;background:#4F46E5;border-radius:3px;transition:width 0.4s;"></div></div></div><div><div style="display:flex;justify-content:space-between;font-size:0.78rem;margin-bottom:3px;"><span>🏦 Transferencia</span><b style="font-family:\'JetBrains Mono\',monospace;">'+formatCurrency(d.metodos.Transferencia)+'</b></div><div style="height:5px;background:var(--border);border-radius:3px;overflow:hidden;"><div style="height:100%;width:'+pTr+'%;background:#f59e0b;border-radius:3px;transition:width 0.4s;"></div></div></div></div>'
-    +'<div style="background:var(--card-bg);border:1px solid var(--border);border-radius:12px;padding:14px;margin-bottom:14px;"><div style="font-size:0.8rem;font-weight:700;margin-bottom:8px;">🏆 Mas vendidos</div>'+(d.top5.length===0?'<div style="color:var(--text-muted);font-size:0.78rem;">Sin ventas hoy</div>':d.top5.map(function(p,i){return '<div style="display:flex;align-items:center;gap:8px;padding:5px 0;border-bottom:1px solid var(--border-light);"><span style="width:20px;height:20px;border-radius:5px;background:'+(i===0?'#4F46E5':i===1?'#7C3AED':'var(--border)')+';color:'+(i<2?'white':'var(--text)')+';font-size:0.65rem;font-weight:800;display:flex;align-items:center;justify-content:center;">'+String(i+1)+'</span><span style="flex:1;font-size:0.8rem;">'+esc(p[0])+'</span><span style="font-size:0.72rem;color:var(--text-muted);font-weight:600;">'+p[1]+' uds</span></div>';}).join(''))+'</div>'
-    +'<div style="display:flex;gap:10px;justify-content:center;padding:12px 0;"><button class="btn btn-success" onclick="realizarCierreDeCaja()" style="padding:14px 24px;font-size:0.86rem;font-weight:700;border-radius:12px;">✅ Realizar Cierre</button><button class="btn btn-outline" onclick="printCashClose()" style="padding:12px 16px;font-size:0.8rem;border-radius:12px;">🖨️ Imprimir</button></div>'
-    +'<div id="cash-close-history"></div>';
-    if (cashCloseHistoryCache.length > 0) renderCashHistory(cashCloseHistoryCache);
-    window.CashRollout?.offer(container);
-}
-
-function renderCashHistory(records) {
-    const c = document.getElementById('cash-close-history'); if (!c) return;
-    if (!records || records.length === 0) { c.innerHTML = '<div style="text-align:center;padding:14px;color:var(--text-muted);font-size:0.78rem;">No hay cierres anteriores</div>'; return; }
-    c.innerHTML = '<div style="font-size:0.85rem;font-weight:700;margin-bottom:8px;">📋 Historial de Cierres</div>' + records.map(r => '<div style="background:var(--card-bg);border:1px solid var(--border);border-radius:10px;padding:11px 13px;margin-bottom:6px;display:flex;justify-content:space-between;align-items:center;"><div><b style="font-size:0.82rem;">'+esc(r.date||'?')+'</b> <span style="font-size:0.68rem;color:var(--text-muted);background:var(--bg);padding:2px 5px;border-radius:4px;">'+esc(r.shiftName||'')+'</span><br><span style="font-size:0.7rem;color:var(--text-muted);">'+(r.salesCount||0)+' pedidos · '+esc(r.closedBy||'?')+'</span></div><div style="text-align:right;"><b style="font-family:\'JetBrains Mono\',monospace;color:var(--success);font-size:0.88rem;">'+(r.total||'$0')+'</b></div></div>').join('');
-}
-
-async function loadCashCloseHistory() {
-    if (!currentUser) return;
-    try { const snap = await userCollection('cashCloses').orderBy('closedAt','desc').limit(20).get(); cashCloseHistoryCache = snap.docs.map(doc => doc.data()); renderCashHistory(cashCloseHistoryCache); } catch(e) { console.warn('Historial:', e.message); }
-}
-
-async function realizarCierreDeCaja() {
-    const hoy = localDateStr(new Date());
-    const d = getDailyData(hoy);
-    const reg = { id: generateId(), date: hoy, shiftName: 'Cierre del dia', closedAt: new Date().toISOString(), closedBy: sessionStorage.getItem('activeEmployee')||'Dueño', total: formatCurrency(d.totalVentas), totalNum: d.totalVentas, profit: formatCurrency(d.totalGanancia), salesCount: String(d.ventas), units: String(d.totalUnidades), efectivo: formatCurrency(d.metodos.Efectivo), tarjeta: formatCurrency(d.metodos.Tarjeta), transferencia: formatCurrency(d.metodos.Transferencia), gastos: formatCurrency(d.totalGastos) };
-    try { await firestoreOperation(() => userCollection('cashCloses').doc(reg.id).set(reg)); showToast('✅ Cierre guardado','success'); await loadCashCloseHistory(); renderCashClose(); } catch(e) { showToast('Error: '+(e.message||''),'error'); }
-}
-
-function printCashClose() {
-    const hoy = localDateStr(new Date()); const d = getDailyData(hoy);
-    const win = window.open('','_blank','width=380,height=550'); if(!win){showToast('Permite ventanas emergentes','warning');return;}
-    win.document.write('<html><head><title>Cierre</title><style>body{font-family:"Courier New",monospace;padding:16px;font-size:13px;}h2{text-align:center;}hr{border:none;border-top:1px dashed #000;margin:8px 0;}.r{display:flex;justify-content:space-between;margin:4px 0;}.b{font-weight:bold;font-size:15px;}</style></head><body><h2>'+esc(settings.businessName||'Negocio')+'</h2><div style="text-align:center;">CIERRE DE CAJA — '+hoy+'</div><hr><div class="r"><span>Pedidos:</span><span>'+d.ventas+'</span></div><div class="r"><span>Unidades:</span><span>'+d.totalUnidades+'</span></div><hr><div class="r"><span>Efectivo:</span><span>'+formatCurrency(d.metodos.Efectivo)+'</span></div><div class="r"><span>Tarjeta:</span><span>'+formatCurrency(d.metodos.Tarjeta)+'</span></div><div class="r"><span>Transferencia:</span><span>'+formatCurrency(d.metodos.Transferencia)+'</span></div><hr><div class="r b"><span>TOTAL:</span><span>'+formatCurrency(d.totalVentas)+'</span></div><div class="r"><span>Ganancia:</span><span>'+formatCurrency(d.totalGanancia)+'</span></div><div class="r"><span>Gastos:</span><span>'+formatCurrency(d.totalGastos)+'</span></div><hr><div style="text-align:center;font-size:11px;">'+new Date().toLocaleString('es-CO')+'</div><script>window.onload=function(){window.print();}<\/script></body></html>');
-    win.document.close();
-}
-
+function initCashClose(){ if(document.getElementById('page-cashclose')?.classList.contains('active'))CashUI.refresh(); }
+function renderCashClose(){ CashUI.refresh(); }
 
 // ==========================================
 // METAS DE VENTAS MENSUALES
@@ -2586,7 +2541,7 @@ function initExpenses() {
     document.getElementById('expense-form').addEventListener('submit', handleExpenseSubmit);
     document.getElementById('btn-cancel-expense').addEventListener('click', cancelExpenseEdit);
     const dateField = document.getElementById('expense-date');
-    if (dateField) dateField.value = new Date().toISOString().split('T')[0];
+    if (dateField) dateField.value = CashCore.businessDate();
 }
 
 function handleExpenseSubmit(e) {
@@ -2594,17 +2549,18 @@ function handleExpenseSubmit(e) {
     const concept = document.getElementById('expense-concept').value.trim();
     const category = document.getElementById('expense-category').value;
     const amount = parseFloat(document.getElementById('expense-amount').value) || 0;
-    const date = document.getElementById('expense-date').value || new Date().toISOString().split('T')[0];
+    const date = document.getElementById('expense-date').value || CashCore.businessDate();
+    if(!document.getElementById('expense-method').value){showToast('Selecciona el método de pago','error');return;}
     if (!concept || amount <= 0) { showToast('Completa concepto y monto', 'error'); return; }
 
     if (editingExpenseId) {
         const idx = expenses.findIndex(x => x.id === editingExpenseId);
-        expenses[idx] = { ...expenses[idx], concept, category, amount, date };
+        expenses[idx] = { ...expenses[idx], concept, category, amount, date, method:document.getElementById('expense-method').value };
         saveExpense(expenses[idx]);
         showToast('Gasto actualizado', 'success');
         cancelExpenseEdit();
     } else {
-        const expense = { id: generateId(), concept, category, amount, date };
+        const expense = { id: generateId(), concept, category, amount, date, method:document.getElementById('expense-method').value, createdAt:new Date().toISOString() };
         expenses.push(expense);
         saveExpense(expense);
         addHistory('add', `Gasto registrado: ${concept} (${formatCurrency(amount)})`);
@@ -2613,7 +2569,7 @@ function handleExpenseSubmit(e) {
     renderExpenses();
     updateDashboardStats();
     e.target.reset();
-    document.getElementById('expense-date').value = new Date().toISOString().split('T')[0];
+    document.getElementById('expense-date').value = CashCore.businessDate();
 }
 
 function editExpense(id) {
@@ -2624,6 +2580,7 @@ function editExpense(id) {
     document.getElementById('expense-category').value = x.category;
     document.getElementById('expense-amount').value = x.amount;
     document.getElementById('expense-date').value = x.date;
+    document.getElementById('expense-method').value=x.method||'';
     document.getElementById('btn-expense-submit').textContent = 'Actualizar Gasto';
     document.getElementById('btn-cancel-expense').style.display = 'inline-block';
     document.getElementById('expense-form').scrollIntoView({ behavior: 'smooth' });
@@ -2632,7 +2589,7 @@ function editExpense(id) {
 function cancelExpenseEdit() {
     editingExpenseId = null;
     document.getElementById('expense-form').reset();
-    document.getElementById('expense-date').value = new Date().toISOString().split('T')[0];
+    document.getElementById('expense-date').value = CashCore.businessDate();
     document.getElementById('btn-expense-submit').textContent = 'Registrar Gasto';
     document.getElementById('btn-cancel-expense').style.display = 'none';
 }

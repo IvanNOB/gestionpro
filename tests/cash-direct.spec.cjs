@@ -1,0 +1,20 @@
+const {test,expect}=require('@playwright/test');const path=require('node:path');const {pathToFileURL}=require('node:url');const fixture=pathToFileURL(path.resolve(__dirname,'cash-direct-preview.html')).href;
+test('direct dashboard reads existing sales, registers base and closes without activation screen',async({page})=>{
+ await page.setViewportSize({width:1440,height:900});await page.goto(fixture);
+ await expect(page.locator('.cc-overview')).toBeVisible();await expect(page.getByText('Sin registrar',{exact:true})).toBeVisible();
+ await expect(page.getByText('Revisar y activar Caja V2')).toHaveCount(0);
+ await expect(page.locator('.cc-row').filter({hasText:'Ventas totales'}).getByText('$ 15.000',{exact:true})).toBeVisible();
+ await page.locator('#cc-base').fill('10000');await page.getByRole('button',{name:'Registrar base inicial'}).click();
+ await expect(page.getByRole('button',{name:'Registrar base inicial'})).toHaveCount(0);
+ await expect(page.locator('.cc-highlight.gold')).toContainText('$ 20.000');
+ await page.screenshot({path:'cash-screenshots/direct-overview.png',fullPage:true});
+ await page.locator('input[data-cc-denom="20000"]').fill('1');
+ await page.getByRole('button',{name:'Confirmar conteo',exact:true}).click();
+ await expect(page.getByRole('button',{name:'Confirmar cierre de caja'})).toBeVisible();
+ await page.getByRole('button',{name:'Confirmar cierre de caja'}).click();
+ await expect(page.getByText('Historial de cierres de caja')).toBeVisible();
+ await expect(page.locator('.cc-table tbody tr')).toHaveCount(2);
+ const state=await page.evaluate(()=>({mode:store.cashState.current.mode,record:store.cashCloses.compat_previous,sale:store.sales.s1}));
+ expect(state.mode).toBe('legacy');expect(state.record.expected).toBe(20000);expect(state.record.counted).toBe(20000);expect(state.sale.total).toBe(10000);
+});
+test('direct legacy dashboard fits phone width',async({page})=>{await page.setViewportSize({width:390,height:844});await page.goto(fixture);await expect(page.locator('.cc-overview')).toBeVisible();expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);await page.screenshot({path:'cash-screenshots/direct-mobile.png',fullPage:true});});
