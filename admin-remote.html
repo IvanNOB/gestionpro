@@ -197,8 +197,8 @@ function showTab(tab) {
         const totalExpenses = expenses.reduce((s, e) => s + (e.amount || 0), 0);
         const planValue = (userData.plan || userData.settings?.plan || 'free');
 
-        const todayStr = new Date().toISOString().split('T')[0];
-        const salesToday = sales.filter(s => (s.date || '').startsWith(todayStr));
+        const todayStr = localDay(new Date());
+        const salesToday = sales.filter(s => s.date && localDay(s.date) === todayStr);
         const totalToday = salesToday.reduce((s, v) => s + (v.total || 0), 0);
         const avgTicket = sales.length ? totalSales / sales.length : 0;
         const lowStockProducts = products.filter(p => (p.quantity ?? 0) <= (p.minStock ?? 0));
@@ -291,11 +291,11 @@ function showTab(tab) {
                 </div>`).join('')}` : ''}
             </div>`;
     } else if (tab === 'sales') {
-        const today = new Date().toISOString().split('T')[0];
+        const today = localDay(new Date());
         content.innerHTML = `<div class="card"><h3>💰 Ventas (${sales.length} total)</h3>
             <div style="display:flex;gap:10px;align-items:center;margin-bottom:16px;flex-wrap:wrap;">
-                <input type="date" id="admin-sales-date" value="" onchange="filterAdminSales()" style="padding:8px 12px;border:1px solid #334155;border-radius:8px;background:#0a0e1a;color:#e2e8f0;font-size:0.85rem;">
-                <button onclick="document.getElementById('admin-sales-date').value='';filterAdminSales()" class="btn-action btn-edit">Ver todas</button>
+                <input type="date" id="admin-sales-date" value="" onchange="adminSalesShown=100;filterAdminSales()" style="padding:8px 12px;border:1px solid #334155;border-radius:8px;background:#0a0e1a;color:#e2e8f0;font-size:0.85rem;">
+                <button onclick="document.getElementById('admin-sales-date').value='';adminSalesShown=100;filterAdminSales()" class="btn-action btn-edit">Ver todas</button>
                 <span id="admin-sales-count" style="color:#94a3b8;font-size:0.85rem;"></span>
             </div>
             <div id="admin-sales-table"></div></div>`;
@@ -543,21 +543,24 @@ function filterAdminSales() {
     const dateFilter = document.getElementById('admin-sales-date')?.value || '';
     let filtered = sales;
     if (dateFilter) {
-        filtered = sales.filter(s => s.date && s.date.startsWith(dateFilter));
+        filtered = sales.filter(s => s.date && localDay(s.date) === dateFilter);
     }
     const total = filtered.reduce((s, v) => s + (v.total || 0), 0);
     const countEl = document.getElementById('admin-sales-count');
     if (countEl) countEl.textContent = `${filtered.length} ventas — Total: $${Math.round(total).toLocaleString('es-CO')}`;
     const container = document.getElementById('admin-sales-table');
     if (!container) return;
-    container.innerHTML = `<table><thead><tr><th>Fecha</th><th>Producto</th><th>Cant</th><th>Total</th><th>Método</th><th>Vendió</th></tr></thead>
-        <tbody>${filtered.map(s => `<tr>
-            <td>${new Date(s.date).toLocaleDateString('es-CO', {day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'})}</td>
-            <td>${esc(s.productName || '-')}</td><td>${s.quantity}</td>
+    const visible = filtered.slice(0, adminSalesShown);
+    const fmtDate = d => { const dt = new Date(d); return isNaN(dt) ? '-' : dt.toLocaleDateString('es-CO', {day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'}); };
+    container.innerHTML = `<div style="overflow-x:auto;"><table><thead><tr><th>Fecha</th><th>Producto</th><th>Cant</th><th>Total</th><th>Método</th><th>Vendió</th></tr></thead>
+        <tbody>${visible.map(s => `<tr>
+            <td>${fmtDate(s.date)}</td>
+            <td>${esc(s.productName || '-')}</td><td>${s.quantity ?? '-'}</td>
             <td>$${Math.round(s.total || 0).toLocaleString('es-CO')}</td>
             <td>${esc(s.method || '-')}</td>
             <td>${esc(s.soldBy || '-')}</td>
-        </tr>`).join('')}</tbody></table>`;
+        </tr>`).join('') || '<tr><td colspan="6" style="text-align:center;color:var(--text-muted);">Sin ventas para este filtro</td></tr>'}</tbody></table></div>
+        ${filtered.length > visible.length ? `<div style="text-align:center;margin-top:14px;color:var(--text-muted);font-size:0.8rem;">Mostrando ${visible.length} de ${filtered.length}<br><button class="btn-action btn-edit" style="margin-top:8px;" onclick="adminSalesShown+=200;filterAdminSales()">Cargar más</button></div>` : ''}`;
 }
 
 function exportProductsCSV() {
@@ -735,7 +738,7 @@ async function loadDemoForRemoteUser() {
         for (const c of cls) { const id = generateId(); await userRef.collection('clients').doc(id).set({id,...c, createdAt:new Date().toISOString()}); }
         const provs = [{name:'Distribuidora San Jose',contact:'Roberto',phone:'604 333 4444',products:'Abarrotes, granos'},{name:'Panaderia El Sol',contact:'Carmen',phone:'310 555 6666',products:'Pan, bunuelos'},{name:'Fruver Natural',contact:'Juan',phone:'315 777 8888',products:'Frutas, pulpas'},{name:'Cafe Colombia SAS',contact:'Andres',phone:'316 444 3333',products:'Cafe molido'},{name:'Carnes Don Pedro',contact:'Pedro',phone:'300 222 1111',products:'Carne, pollo'}];
         for (const s of provs) { const id = generateId(); await userRef.collection('suppliers').doc(id).set({id,...s, createdAt:new Date().toISOString()}); }
-        const today = new Date().toISOString().split('T')[0];
+        const today = localDay(new Date());
         const gastos = [{concept:'Arriendo local Julio',category:'Arriendo',amount:1500000},{concept:'Energia electrica',category:'Servicios',amount:180000},{concept:'Internet + telefono',category:'Servicios',amount:95000},{concept:'Nomina Laura quincena',category:'Sueldos',amount:650000},{concept:'Nomina Miguel quincena',category:'Sueldos',amount:600000},{concept:'Insumos cocina semanal',category:'Insumos',amount:350000},{concept:'Gas propano',category:'Servicios',amount:85000},{concept:'Publicidad redes',category:'Marketing',amount:120000}];
         for (const g of gastos) { const id = generateId(); await userRef.collection('expenses').doc(id).set({id,...g, date:today}); }
         const methods = ['Efectivo','Efectivo','Efectivo','Tarjeta','Transferencia'];
@@ -776,6 +779,12 @@ async function loadDemoProductsOnly() {
     } catch (e) { showNotice('❌ Error: ' + e.message); }
 }
 
+function localDay(d) {
+    const dt = (d instanceof Date) ? d : new Date(d);
+    if (isNaN(dt.getTime())) return '';
+    return dt.getFullYear() + '-' + String(dt.getMonth() + 1).padStart(2, '0') + '-' + String(dt.getDate()).padStart(2, '0');
+}
+let adminSalesShown = 100;
 function esc(t) { const d = document.createElement('div'); d.textContent = t || ''; return d.innerHTML; }
 </script>
 </body>
