@@ -70,9 +70,11 @@ async function detectBarcode(video) {
 
 function processBarcode(code) {
     if (!code) return;
-    const product = products.find(p => p.barcode === code);
+    const product = products.find(p => p.barcode && String(p.barcode) === String(code));
     if (product) {
         document.getElementById('barcode-result').textContent = `✅ ${product.name} - ${formatCurrency(product.price)}`;
+        // Si el POS está abierto, el producto escaneado se agrega al carrito
+        if (document.getElementById('page-pos')?.classList.contains('active')) addToPOS(product.id);
         if (navigator.vibrate) navigator.vibrate(100);
         setTimeout(() => { closeBarcodeScanner(); }, 1000);
     } else {
@@ -104,9 +106,10 @@ function openPOS() {
 function renderPOSCategoriesBar() {
     const bar = document.getElementById('pos-categories-bar');
     if (!bar) return;
-    const cats = [...new Set(products.map(p => p.category))].sort();
-    bar.innerHTML = `<button class="pos-cat-pill ${posActiveCategory === '' ? 'active' : ''}" onclick="filterPOSCategory(this, '')">Todos</button>` +
-        cats.map(c => `<button class="pos-cat-pill ${posActiveCategory === c ? 'active' : ''}" onclick="filterPOSCategory(this, '${c}')">${c}</button>`).join('');
+    const cats = [...new Set(products.map(p => p.category).filter(Boolean))].sort();
+    // data-cat en vez de meter el texto en onclick: una categoría como "Pa' picar" rompía el botón
+    bar.innerHTML = `<button class="pos-cat-pill ${posActiveCategory === '' ? 'active' : ''}" data-cat="" onclick="filterPOSCategory(this, this.dataset.cat)">Todos</button>` +
+        cats.map(c => `<button class="pos-cat-pill ${posActiveCategory === c ? 'active' : ''}" data-cat="${esc(c)}" onclick="filterPOSCategory(this, this.dataset.cat)">${esc(c)}</button>`).join('');
 }
 
 function filterPOSCategory(btn, cat) {
@@ -116,14 +119,39 @@ function filterPOSCategory(btn, cat) {
     renderPOSProducts();
 }
 
+const posNorm = t => String(t == null ? '' : t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+function posFilteredProducts() {
+    const raw = (document.getElementById('pos-search-input')?.value || '').trim();
+    let list = products.filter(p => p && p.name);
+    if (posActiveCategory) list = list.filter(p => p.category === posActiveCategory);
+    if (!raw) return list;
+    const code = list.filter(p => p.barcode && String(p.barcode) === raw);
+    if (code.length) return code;
+    const words = posNorm(raw).split(/\s+/).filter(Boolean);
+    return list.filter(p => { const hay = posNorm(p.name + ' ' + (p.category || '')); return words.every(w => hay.includes(w)); });
+}
+
+// Enter en el buscador agrega el producto (lectores de código de barras envían Enter)
+function attachPOSSearchKeys() {
+    const inp = document.getElementById('pos-search-input');
+    if (!inp || inp.dataset.gpKeys) return;
+    inp.dataset.gpKeys = '1';
+    inp.addEventListener('keydown', e => {
+        if (e.key !== 'Enter') return;
+        e.preventDefault();
+        if (!inp.value.trim()) return; // Enter con el buscador vacío no agrega nada
+        const list = posFilteredProducts();
+        if (!list.length) { showToast('No se encontró ese producto', 'warning'); return; }
+        addToPOS(list[0].id);
+        inp.value = '';
+        renderPOSProducts();
+    });
+}
+
 function renderPOSProducts() {
     const grid = document.getElementById('pos-products-grid');
     if (!grid) return;
-    const search = (document.getElementById('pos-search-input')?.value || '').toLowerCase();
-    
-    let filtered = products.filter(p => p.quantity > 0 || true); // Show all
-    if (posActiveCategory) filtered = filtered.filter(p => p.category === posActiveCategory);
-    if (search) filtered = filtered.filter(p => p.name.toLowerCase().includes(search) || p.category.toLowerCase().includes(search));
+    const filtered = posFilteredProducts();
 
     grid.innerHTML = filtered.map(p => {
         const stockClass = p.quantity === 0 ? 'out' : p.quantity <= (p.minStock || 5) ? 'low' : '';
@@ -193,7 +221,10 @@ function renderPOSCart() {
     if (countEl) countEl.textContent = `${totalItems} items`;
 
     if (posCart.length === 0) {
-        container.innerHTML = '<p class="pos-cart-empty">Toca un producto para agregarlo</p>';
+        const recent = (typeof lastPOSReceipt !== 'undefined' && lastPOSReceipt && Date.now() - new Date(lastPOSReceipt.date).getTime() < 10 * 60000) ? lastPOSReceipt : null;
+        container.innerHTML = '<p class="pos-cart-empty">Toca un producto para agregarlo</p>' + (recent
+            ? `<div style="text-align:center;margin-top:8px;"><button class="btn btn-sm btn-outline" onclick="reprintLastTicket()">🖨️ Imprimir ticket anterior (${formatCurrency(recent.total)}${recent.change ? ' · cambio ' + formatCurrency(recent.change) : ''})</button></div>`
+            : '');
         if (subtotalEl) subtotalEl.textContent = '$0';
         if (totalEl) totalEl.textContent = '$0';
         if (totalHidden) totalHidden.textContent = '$0';
@@ -222,28 +253,89 @@ function renderPOSCart() {
     if (totalHidden) totalHidden.textContent = formatCurrency(total);
 }
 
+let posPaymentBusy = false;
+let lastPOSReceipt = null;
+// Reparte el descuento entre las líneas (mismo cálculo que Caja V2) para que lo guardado = lo cobrado
+function distributePOSDiscount(lines, discount) {
+    if (window.CashCore && typeof CashCore.discountLines === 'function') return CashCore.discountLines(lines, discount);
+    const gross = lines.reduce((a, l) => a + l.total, 0);
+    let left = discount;
+    return lines.map((l, i) => {
+        const d = i === lines.length - 1 ? left : Math.min(l.total, Math.round(discount * l.total / (gross || 1)));
+        left -= d;
+        const total = l.total - d;
+        return { ...l, discountAmount: d, discount: l.total ? d / l.total * 100 : 0, total, profit: total - l.cost * l.quantity };
+    });
+}
 async function processPOSSale() {
+    if (posPaymentBusy) return; // evita cobros dobles
     if (posCart.length === 0) { showToast('Carrito vacío', 'error'); return; }
     const method = document.getElementById('pos-method-page')?.value || document.getElementById('pos-method')?.value || 'Efectivo';
     const client = document.getElementById('pos-client-input')?.value?.trim() || '';
-    const discount = parseFloat(document.getElementById('pos-discount-input')?.value) || 0;
-    
+    const discount = Math.round(parseFloat(document.getElementById('pos-discount-input')?.value) || 0);
+    const subtotal = posCart.reduce((s, i) => s + (i.price * i.qty), 0);
+    if (discount < 0 || discount > subtotal) { showToast('El descuento no puede ser negativo ni mayor al total', 'error'); return; }
     for (const item of posCart) {
-        const sale = { id: generateId(), productId: item.productId, productName: item.name, quantity: item.qty, price: item.price, cost: item.cost, discount: 0, discountAmount: 0, total: item.price * item.qty, profit: (item.price - item.cost) * item.qty, client: client, method, notes: 'Venta POS', date: new Date().toISOString(), soldBy: sessionStorage.getItem('activeEmployee') || 'Dueño' };
-        sales.push(sale);
-        await saveSale(sale);
-        const product = products.find(p => p.id === item.productId);
-        if (product) { product.quantity -= item.qty; await saveProduct(product); }
+        const p = products.find(x => x.id === item.productId);
+        if (p && typeof p.quantity === 'number' && item.qty > p.quantity) { showToast(`Solo hay ${p.quantity} de ${item.name}`, 'warning'); return; }
     }
-    const total = posCart.reduce((s, i) => s + (i.price * i.qty), 0) - discount;
-    showToast(`💰 Venta POS: ${formatCurrency(total)}`, 'success');
-    if (navigator.vibrate) navigator.vibrate([100, 50, 100]);
-    posCart = [];
-    if (document.getElementById('pos-discount-input')) document.getElementById('pos-discount-input').value = '0';
-    if (document.getElementById('pos-client-input')) document.getElementById('pos-client-input').value = '';
-    renderPOSCart();
-    renderPOSProducts();
-    renderAll();
+    const total = subtotal - discount;
+
+    posPaymentBusy = true;
+    const btn = document.querySelector('[onclick*="processPOSSale"]');
+    if (btn) btn.disabled = true;
+    try {
+        let cash = null;
+        if (method === 'Efectivo' && window.GP && GP.askCashReceived) {
+            cash = await GP.askCashReceived(total);
+            if (!cash) { showToast('Cobro cancelado', 'info'); return; }
+        }
+        const now = new Date().toISOString();
+        const seller = sessionStorage.getItem('activeEmployee') || 'Dueño';
+        let lines = posCart.map(item => ({ id: generateId(), productId: item.productId, productName: item.name, quantity: item.qty, price: item.price, cost: item.cost || 0, discount: 0, discountAmount: 0, total: item.price * item.qty, profit: (item.price - (item.cost || 0)) * item.qty, client, method, notes: 'Venta POS', date: now, soldBy: seller }));
+        // Antes el descuento solo se restaba en pantalla: las ventas se guardaban completas y la caja no cuadraba
+        if (discount > 0) lines = distributePOSDiscount(lines, discount);
+        if (cash) lines = lines.map(l => ({ ...l, received: cash.received, change: cash.change }));
+
+        // Todo en un solo lote: ventas + stock (con incremento, sin pisar cambios de otros equipos)
+        const batch = db.batch();
+        lines.forEach(l => batch.set(userCollection('sales').doc(l.id), l));
+        posCart.forEach(item => {
+            if (products.some(p => p.id === item.productId)) {
+                batch.update(userCollection('products').doc(item.productId), { quantity: firebase.firestore.FieldValue.increment(-item.qty), updatedAt: now });
+            }
+        });
+        const result = await Promise.race([batch.commit().then(() => 'ok'), new Promise(r => setTimeout(() => r('timeout'), 4000))]);
+
+        lines.forEach(l => sales.push(l));
+        posCart.forEach(item => {
+            const product = products.find(p => p.id === item.productId);
+            if (product) product.quantity -= item.qty;
+            if (typeof deductInsumosFromSale === 'function') deductInsumosFromSale(item.productId, item.qty);
+        });
+        lastPOSReceipt = { date: now, title: client ? 'Cliente: ' + client : 'Venta POS', items: posCart.map(i => ({ name: i.name, qty: i.qty, price: i.price })), total, method, received: cash ? cash.received : null, change: cash ? cash.change : null };
+        if (typeof addHistory === 'function') addHistory('sale', `Venta POS: ${posCart.reduce((s, i) => s + i.qty, 0)} productos por ${formatCurrency(total)}`);
+        if (typeof AppCache !== 'undefined') AppCache.invalidateBusinessData();
+
+        const changeTxt = cash && cash.change ? ` · Cambio: ${formatCurrency(cash.change)}` : '';
+        showToast(result === 'timeout' ? `Venta guardada en este equipo (se enviará al volver internet)${changeTxt}` : `💰 Venta POS: ${formatCurrency(total)}${changeTxt}`, 'success');
+        if (navigator.vibrate) navigator.vibrate([100, 50, 100]);
+        posCart = [];
+        if (document.getElementById('pos-discount-input')) document.getElementById('pos-discount-input').value = '0';
+        if (document.getElementById('pos-client-input')) document.getElementById('pos-client-input').value = '';
+        // El método vuelve a Efectivo para que la siguiente venta no quede con el anterior sin querer
+        ['pos-method-page', 'pos-method'].forEach(id => { const el = document.getElementById(id); if (el) el.value = 'Efectivo'; });
+        renderPOSCart();
+        renderPOSProducts();
+        renderAll();
+        if (typeof renderGoalProgress === 'function') renderGoalProgress();
+    } catch (err) {
+        console.error('Error en venta POS:', err);
+        showToast('⚠️ No se pudo registrar la venta. No se cobró nada; intenta de nuevo.', 'error');
+    } finally {
+        posPaymentBusy = false;
+        if (btn) btn.disabled = false;
+    }
 }
 
 
@@ -256,8 +348,9 @@ let appointments = [];
 async function loadAppointments() {
     if (!currentUser) return;
     try {
-        const snap = await userCollection('appointments').orderBy('date', 'asc').limit(100).get();
-        appointments = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+        // Las más recientes/próximas (antes traía las 100 más antiguas y las nuevas no aparecían)
+        const snap = await userCollection('appointments').orderBy('date', 'desc').limit(200).get();
+        appointments = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => String(a.date).localeCompare(String(b.date)));
         renderAppointments();
     } catch (e) {}
 }
@@ -267,7 +360,7 @@ async function addAppointment() {
         title: '📅 Nueva Cita',
         fields: [
             { label: 'Nombre del cliente', placeholder: 'Ej: María López', type: 'text' },
-            { label: 'Fecha y hora', placeholder: '', type: 'datetime-local', defaultValue: new Date().toISOString().slice(0, 16) },
+            { label: 'Fecha y hora', placeholder: '', type: 'datetime-local', defaultValue: new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16) },
             { label: 'Servicio', placeholder: 'Ej: Corte de cabello', type: 'text' }
         ],
         confirmText: 'Agendar'
@@ -345,14 +438,30 @@ async function payDebt(id) {
     const debt = debts.find(d => d.id === id);
     if (!debt) return;
     const remaining = debt.amount - debt.paid;
-    const result = await showPrompt(`Abono de ${debt.client}`, `Debe: ${formatCurrency(remaining)}`, remaining, 'number');
-    if (!result || parseFloat(result) <= 0) return;
-    const amount = parseFloat(result);
+    const methods = (window.CashCore && Array.isArray(CashCore.methods)) ? CashCore.methods : ['Efectivo', 'Transferencia', 'Tarjeta'];
+    const result = await showModal({
+        title: `Abono de ${debt.client}`,
+        fields: [
+            { label: `Monto del abono (debe ${formatCurrency(remaining)})`, type: 'number', defaultValue: remaining, min: 1 },
+            { label: 'Método de pago', type: 'select', defaultValue: 'Efectivo', options: methods.map(m => ({ value: m, label: m })) }
+        ],
+        confirmText: 'Registrar abono'
+    });
+    if (!result) return;
+    const amount = parseFloat(result[0]);
+    const method = result[1] || 'Efectivo';
+    if (!(amount > 0)) return;
+    if (amount > remaining) { showToast(`El abono no puede ser mayor a lo que debe (${formatCurrency(remaining)})`, 'error'); return; }
     debt.paid += amount;
     if (debt.paid >= debt.amount) debt.status = 'pagado';
-    await firestoreOperation(() => userCollection('debts').doc(id).update({ paid: debt.paid, status: debt.status }));
+    await firestoreOperation(() => userCollection('debts').doc(id).update({ paid: debt.paid, status: debt.status, lastPaymentAt: new Date().toISOString(), lastPaymentMethod: method }));
     renderDebts();
     showToast(debt.status === 'pagado' ? `✅ ${debt.client} pagó todo` : `${debt.client} abonó ${formatCurrency(amount)}`, 'success');
+    // Que el abono cuente en el cierre de caja (antes la caja mostraba un sobrante)
+    if (window.CashCore && typeof CashCore.movement === 'function') {
+        try { await CashCore.movement('abono', amount, method, 'Abono de ' + debt.client); }
+        catch (e) { showToast('El abono quedó en el fiado, pero no entró a la caja: ' + (e.message || 'caja cerrada'), 'warning'); }
+    }
 }
 
 function renderDebts() {
@@ -493,13 +602,16 @@ function getActivePromotions() {
 // ==========================================
 // #9 COMPARATIVA MES A MES
 // ==========================================
-function getMonthComparison() {
+function getMonthComparison(thisList, lastList) {
     const now = new Date();
-    const thisMonth = now.toISOString().slice(0, 7);
-    const lastMonth = new Date(now.getFullYear(), now.getMonth() - 1, 1).toISOString().slice(0, 7);
-
-    const thisMonthSales = sales.filter(s => s.date.startsWith(thisMonth));
-    const lastMonthSales = sales.filter(s => s.date.startsWith(lastMonth));
+    const thisStart = new Date(now.getFullYear(), now.getMonth(), 1).toISOString();
+    const lastStart = new Date(now.getFullYear(), now.getMonth() - 1, 1).toISOString();
+    // Mismo periodo del mes anterior (del 1 al mismo día y hora), para comparar parejo
+    const daysInLast = new Date(now.getFullYear(), now.getMonth(), 0).getDate();
+    const lastCut = new Date(now.getFullYear(), now.getMonth() - 1, Math.min(now.getDate(), daysInLast), now.getHours(), now.getMinutes()).toISOString();
+    const ok = s => s && !s.voided && typeof s.date === 'string';
+    const thisMonthSales = (thisList || sales).filter(s => ok(s) && s.date >= thisStart);
+    const lastMonthSales = (lastList || sales).filter(s => ok(s) && s.date >= lastStart && s.date < lastCut);
 
     const thisRevenue = thisMonthSales.reduce((s, v) => s + v.total, 0);
     const lastRevenue = lastMonthSales.reduce((s, v) => s + v.total, 0);
@@ -512,10 +624,20 @@ function getMonthComparison() {
     return { thisRevenue, lastRevenue, thisProfit, lastProfit, revenueChange, profitChange, thisCount: thisMonthSales.length, lastCount: lastMonthSales.length };
 }
 
-function renderMonthComparison() {
+let monthComparisonRunning = false;
+function renderMonthComparison(lists) {
     const container = document.getElementById('month-comparison');
     if (!container) return;
-    const data = getMonthComparison();
+    const data = lists ? getMonthComparison(lists[0], lists[1]) : getMonthComparison();
+    // Con muchas ventas, la app solo tiene las 200 más recientes: completar ambos meses (con caché)
+    if (!lists && window.GP && GP.data && !GP.data.loadedInfo().full && !monthComparisonRunning) {
+        monthComparisonRunning = true;
+        const tm = GP.data.periodBounds('month'), lm = GP.data.periodBounds('lastmonth');
+        Promise.all([GP.data.rangeSales(tm.start, tm.end), GP.data.rangeSales(lm.start, lm.end)])
+            .then(r => renderMonthComparison(r))
+            .catch(e => console.warn('Comparativa: no se pudo completar', e))
+            .finally(() => { monthComparisonRunning = false; });
+    }
     const arrow = (val) => val > 0 ? '📈' : val < 0 ? '📉' : '➡️';
     const color = (val) => val > 0 ? 'color:#10b981' : val < 0 ? 'color:#ef4444' : '';
     container.innerHTML = `
@@ -523,12 +645,12 @@ function renderMonthComparison() {
             <div style="background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:14px;text-align:center;">
                 <div style="font-size:0.8rem;color:var(--text-light);">Ventas este mes</div>
                 <div style="font-size:1.2rem;font-weight:800;">${formatCurrency(data.thisRevenue)}</div>
-                <div style="font-size:0.75rem;${color(data.revenueChange)}">${arrow(data.revenueChange)} ${data.revenueChange}% vs mes anterior</div>
+                <div style="font-size:0.75rem;${color(data.revenueChange)}">${arrow(data.revenueChange)} ${data.revenueChange}% vs mismo día del mes anterior</div>
             </div>
             <div style="background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:14px;text-align:center;">
                 <div style="font-size:0.8rem;color:var(--text-light);">Ganancia este mes</div>
                 <div style="font-size:1.2rem;font-weight:800;">${formatCurrency(data.thisProfit)}</div>
-                <div style="font-size:0.75rem;${color(data.profitChange)}">${arrow(data.profitChange)} ${data.profitChange}% vs mes anterior</div>
+                <div style="font-size:0.75rem;${color(data.profitChange)}">${arrow(data.profitChange)} ${data.profitChange}% vs mismo día del mes anterior</div>
             </div>
         </div>`;
 }
@@ -542,11 +664,16 @@ function predictStock() {
     const predictions = [];
     const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
 
+    // La app solo tiene las ventas más recientes: el promedio diario se calcula sobre los días cubiertos
+    const info = (typeof salesLoadInfo !== 'undefined' && salesLoadInfo) ? salesLoadInfo : null;
+    const oldest = sales.reduce((m, s) => (s && s.date && (!m || s.date < m)) ? s.date : m, null);
+    const coveredFrom = info && info.full ? oldest : (info && info.oldest) || oldest;
+    const spanDays = coveredFrom ? Math.max(1, Math.min(30, (Date.now() - new Date(coveredFrom).getTime()) / 86400000)) : 30;
     products.forEach(p => {
         // Calcular ventas de los últimos 30 días para este producto
-        const recentSales = sales.filter(s => s.productId === p.id && s.date >= thirtyDaysAgo);
-        const totalSold = recentSales.reduce((sum, s) => sum + s.quantity, 0);
-        const dailyAvg = totalSold / 30;
+        const recentSales = sales.filter(s => s.productId === p.id && !s.voided && s.date >= thirtyDaysAgo);
+        const totalSold = recentSales.reduce((sum, s) => sum + (Number(s.quantity) || 0), 0);
+        const dailyAvg = totalSold / spanDays;
 
         if (dailyAvg > 0 && p.quantity > 0) {
             const daysLeft = Math.floor(p.quantity / dailyAvg);
@@ -581,7 +708,12 @@ function renderStockPredictions() {
 // ==========================================
 // INICIALIZACIÓN DE MÓDULOS EXTRA
 // ==========================================
+let modulesExtraStarted = false;
+window.MODULES_EXTRA_RUN_ONCE = true; // app.js nueva llama initModulesExtra() cuando termina de cargar
 function initModulesExtra() {
+    if (modulesExtraStarted) return;
+    modulesExtraStarted = true;
+    attachPOSSearchKeys();
     initBarcodeScanner();
     loadAppointments();
     loadDebts();
@@ -601,7 +733,12 @@ function initModulesExtra() {
 }
 
 // Ejecutar cuando la app esté lista (después de initApp, con delay mayor)
-setTimeout(() => { if (typeof currentUser !== 'undefined' && currentUser) initModulesExtra(); }, 3000);
+// Respaldo para la versión anterior de app.js (que no llama initModulesExtra): reintenta hasta que haya sesión
+(function fallbackInitModulesExtra(n) {
+    if (modulesExtraStarted || window.APP_CALLS_MODULES_EXTRA) return;
+    if (typeof currentUser !== 'undefined' && currentUser) { initModulesExtra(); return; }
+    if (n < 40) setTimeout(() => fallbackInitModulesExtra(n + 1), 1500);
+})(0);
 
 
 
@@ -1314,14 +1451,14 @@ async function newDeliveryOrder() {
     showToast(`📦 Pedido ${type === 'delivery' ? 'domicilio' : 'para llevar'}: ${client} (${formatCurrency(order.total)})`, 'success');
 }
 
+let deliveryChargeBusy = false;
 async function updateDeliveryStatus(id, newStatus) {
     const order = deliveryOrders.find(o => o.id === id);
     if (!order) return;
-    order.status = newStatus;
-    await firestoreOperation(() => userCollection('deliveryOrders').doc(id).update({ status: newStatus, updatedAt: new Date().toISOString() }));
 
-    // Si se entrega, registrar como venta
+    // Si se entrega, primero se cobra: si cancelan el cobro, el pedido sigue abierto
     if (newStatus === 'entregado') {
+        if (deliveryChargeBusy) return;
         const methodResult = await showModal({
             title: '💰 Cobrar Pedido',
             fields: [{ label: 'Método de pago', type: 'select', defaultValue: 'Efectivo', options: [
@@ -1331,18 +1468,33 @@ async function updateDeliveryStatus(id, newStatus) {
             ]}],
             confirmText: '💰 Cobrar'
         });
-        const method = methodResult ? methodResult[0] : 'Efectivo';
-        for (const item of order.items) {
-            const sale = { id: generateId(), productId: item.productId, productName: item.name, quantity: item.qty, price: item.price, cost: item.cost, discount: 0, discountAmount: 0, total: item.price * item.qty, profit: (item.price - item.cost) * item.qty, client: order.client, method, notes: order.type === 'delivery' ? 'Domicilio' : 'Para llevar', date: new Date().toISOString(), soldBy: sessionStorage.getItem('activeEmployee') || 'Dueño' };
-            sales.push(sale);
-            await saveSale(sale);
-            const product = products.find(p => p.id === item.productId);
-            if (product) { product.quantity = Math.max(0, product.quantity - item.qty); await saveProduct(product); }
+        if (!methodResult) { showToast('Cobro cancelado: el pedido sigue abierto', 'info'); return; }
+        const method = methodResult[0];
+        let cash = null;
+        if (method === 'Efectivo' && window.GP && GP.askCashReceived) {
+            cash = await GP.askCashReceived(order.total);
+            if (!cash) { showToast('Cobro cancelado: el pedido sigue abierto', 'info'); return; }
+        }
+        deliveryChargeBusy = true;
+        try {
+            order.status = newStatus;
+            await firestoreOperation(() => userCollection('deliveryOrders').doc(id).update({ status: newStatus, updatedAt: new Date().toISOString(), paidMethod: method }));
+            for (const item of order.items) {
+                const sale = { id: generateId(), productId: item.productId, productName: item.name, quantity: item.qty, price: item.price, cost: item.cost, discount: 0, discountAmount: 0, total: item.price * item.qty, profit: (item.price - item.cost) * item.qty, client: order.client, method, notes: order.type === 'delivery' ? 'Domicilio' : 'Para llevar', date: new Date().toISOString(), soldBy: sessionStorage.getItem('activeEmployee') || 'Dueño' };
+                sales.push(sale);
+                await saveSale(sale);
+                const product = products.find(p => p.id === item.productId);
+                if (product) { product.quantity -= item.qty; firestoreOperation(() => userCollection('products').doc(product.id).update({ quantity: firebase.firestore.FieldValue.increment(-item.qty), updatedAt: new Date().toISOString() })); }
+            }
+        } finally {
+            deliveryChargeBusy = false;
         }
         if (navigator.vibrate) navigator.vibrate([100, 50, 100]);
-        showToast(`✅ Pedido entregado y cobrado: ${formatCurrency(order.total)}`, 'success');
+        showToast(`✅ Pedido entregado y cobrado: ${formatCurrency(order.total)}${cash && cash.change ? ' · Cambio: ' + formatCurrency(cash.change) : ''}`, 'success');
         renderAll();
     } else {
+        order.status = newStatus;
+        await firestoreOperation(() => userCollection('deliveryOrders').doc(id).update({ status: newStatus, updatedAt: new Date().toISOString() }));
         const labels = { preparando: '👨‍🍳 Preparando', listo: '✅ Listo para entregar' };
         showToast(labels[newStatus] || newStatus, 'info');
     }
@@ -1352,8 +1504,15 @@ async function updateDeliveryStatus(id, newStatus) {
 async function loadDeliveryOrders() {
     if (!currentUser) return;
     try {
-        const snap = await userCollection('deliveryOrders').orderBy('date', 'desc').limit(20).get();
-        deliveryOrders = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+        // Abiertos (todos) + los últimos entregados. Antes: solo los 20 más recientes, y en días
+        // con muchos pedidos los abiertos más viejos desaparecían.
+        const [openSnap, recentSnap] = await Promise.all([
+            userCollection('deliveryOrders').where('status', 'in', ['pendiente', 'preparando', 'listo']).get(),
+            userCollection('deliveryOrders').orderBy('date', 'desc').limit(15).get()
+        ]);
+        const byId = new Map();
+        [...openSnap.docs, ...recentSnap.docs].forEach(d => byId.set(d.id, { id: d.id, ...d.data() }));
+        deliveryOrders = [...byId.values()].sort((a, b) => String(b.date).localeCompare(String(a.date)));
         renderDeliveryOrders();
     } catch (e) {}
 }

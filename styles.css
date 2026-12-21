@@ -2145,3 +2145,6 @@ tr:last-child td { border-bottom: none; }
     .pos-grid { max-height: calc(100vh - 300px); padding-bottom: 200px; }
     .pos-cart-actions { grid-template-columns: 1fr 1fr 1fr; }
 }
+
+/* Rol caja: botones de editar/eliminar siempre ocultos (aunque la tabla se vuelva a dibujar) */
+.role-caja .action-btn { display: none !important; }

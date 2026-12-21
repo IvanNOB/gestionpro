@@ -11,7 +11,7 @@
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <link rel="apple-touch-icon" href="icons/icon-192.png">
-    <link rel="stylesheet" href="styles.css">
+    <link rel="stylesheet" href="styles.css?v=20261221">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
@@ -20,7 +20,7 @@
     <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-auth-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore-compat.js"></script>
-    <script src="firebase-config.js"></script>
+    <script src="firebase-config.js?v=20261221"></script>
 </head>
 <body>
     <!-- Loading overlay while checking auth -->
@@ -117,7 +117,7 @@
                 </div>
                 <div class="dash-kpi-hero">
                     <div class="dash-kpi-card dash-kpi-blue"><div class="dash-kpi-label">VENTAS DE HOY</div><div class="dash-kpi-value" id="dash-sales-today">$0</div><div class="dash-kpi-sub">Actualizado en tiempo real</div></div>
-                    <div class="dash-kpi-card dash-kpi-green"><div class="dash-kpi-label">GANANCIA NETA HOY (MARGEN ESTIMADO)</div><div class="dash-kpi-value" id="dash-net-profit">$0</div><div class="dash-kpi-sub">Incluye gastos y egresos del dia</div></div>
+                    <div class="dash-kpi-card dash-kpi-green"><div class="dash-kpi-label">GANANCIA NETA HOY (MARGEN ESTIMADO)</div><div class="dash-kpi-value" id="dash-net-profit">$0</div><div class="dash-kpi-sub" id="dash-net-profit-sub">Ventas − costos − gastos de hoy</div></div>
                 </div>
                 <div class="dash-kpi-row">
                     <div class="dash-kpi-sm"><div class="dash-kpi-sm-label">VENTAS MES</div><div class="dash-kpi-sm-value" id="dash-sales-month">$0</div><div class="dash-kpi-sm-sub">Facturado</div></div>
@@ -126,7 +126,7 @@
                     <div class="dash-kpi-sm"><div class="dash-kpi-sm-label">GANANCIA POTENCIAL</div><div class="dash-kpi-sm-value" id="dash-profit">$0</div><div class="dash-kpi-sm-sub">Si vendes todo</div></div>
                 </div>
                 <div class="dash-row-2">
-                    <div class="card" id="goal-progress-card"><h3>🎯 Meta de Ventas de Julio</h3><div class="goal-bar-bg" style="margin-bottom:8px;"><div class="goal-bar-fill" id="goal-bar"></div></div><div class="goal-header"><span>Logrado: <strong id="goal-current">$0</strong></span><span>Meta: <strong id="goal-target">$0</strong></span></div><span class="goal-pct" id="goal-pct" style="display:none;">0%</span><p class="goal-message" id="goal-message"></p></div>
+                    <div class="card" id="goal-progress-card"><h3>🎯 Meta de Ventas del Mes</h3><div class="goal-bar-bg" style="margin-bottom:8px;"><div class="goal-bar-fill" id="goal-bar"></div></div><div class="goal-header"><span>Logrado: <strong id="goal-current">$0</strong></span><span>Meta: <strong id="goal-target">$0</strong></span></div><span class="goal-pct" id="goal-pct" style="display:none;">0%</span><p class="goal-message" id="goal-message"></p></div>
                     <div class="card"><h3>📦 Estado del Inventario</h3><div style="display:flex;align-items:center;gap:16px;margin-bottom:12px;"><div style="flex:1;"><div style="font-size:2rem;font-weight:800;color:var(--text);" id="dash-total-stock">0</div><div style="font-size:0.75rem;color:var(--text-light);">productos totales en bodega</div></div><div style="display:flex;gap:12px;"><div style="text-align:center;padding:10px 14px;background:var(--danger-light);border-radius:10px;"><div style="font-size:1.2rem;font-weight:800;color:var(--danger);" id="dash-stock-critical">0</div><div style="font-size:0.6rem;color:var(--danger);font-weight:600;">AGOTADOS</div></div><div style="text-align:center;padding:10px 14px;background:var(--warning-light);border-radius:10px;"><div style="font-size:1.2rem;font-weight:800;color:var(--warning);" id="dash-stock-low">0</div><div style="font-size:0.6rem;color:var(--warning);font-weight:600;">EN ALERTA</div></div></div></div><div style="font-size:0.75rem;color:var(--text-muted);"><span id="dash-total-products">0</span> productos registrados</div></div>
                 </div>
                 <div class="dashboard-section-title">🧠 INTELIGENCIA Y RECOMENDACIONES</div>
@@ -1389,14 +1389,15 @@
     <!-- Toast Notifications -->
     <div class="toast-container" id="toast-container"></div>
 
-    <link rel="stylesheet" href="cash.css">
-    <script src="cash-rollout.js" defer></script>
-    <script src="cash-legacy.js" defer></script>
-    <script src="cash-core.js" defer></script>
-    <script src="cash-ui.js" defer></script>
-    <script src="app-cash-v2.js" defer></script>
-    <script src="tickets.js" defer></script>
-    <script src="modules-extra-cash-v2.js" defer></script>
+    <link rel="stylesheet" href="cash.css?v=20261221">
+    <script src="cash-rollout.js?v=20261221" defer></script>
+    <script src="cash-legacy.js?v=20261221" defer></script>
+    <script src="cash-core.js?v=20261221" defer></script>
+    <script src="cash-ui.js?v=20261221" defer></script>
+    <script src="app-cash-v2.js?v=20261221" defer></script>
+    <script src="tickets.js?v=20261221" defer></script>
+    <script src="modules-extra-cash-v2.js?v=20261221" defer></script>
+    <script src="gp-plus.js?v=20261221" defer></script>
     <script>
         // Service Worker para funcionamiento offline
         if ('serviceWorker' in navigator) {

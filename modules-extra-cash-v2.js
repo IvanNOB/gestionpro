@@ -70,9 +70,11 @@ async function detectBarcode(video) {
 
 function processBarcode(code) {
     if (!code) return;
-    const product = products.find(p => p.barcode === code);
+    const product = products.find(p => p.barcode && String(p.barcode) === String(code));
     if (product) {
         document.getElementById('barcode-result').textContent = `✅ ${product.name} - ${formatCurrency(product.price)}`;
+        // Si el POS está abierto, el producto escaneado se agrega al carrito
+        if (document.getElementById('page-pos')?.classList.contains('active')) addToPOS(product.id);
         if (navigator.vibrate) navigator.vibrate(100);
         setTimeout(() => { closeBarcodeScanner(); }, 1000);
     } else {
@@ -104,9 +106,10 @@ function openPOS() {
 function renderPOSCategoriesBar() {
     const bar = document.getElementById('pos-categories-bar');
     if (!bar) return;
-    const cats = [...new Set(products.map(p => p.category))].sort();
-    bar.innerHTML = `<button class="pos-cat-pill ${posActiveCategory === '' ? 'active' : ''}" onclick="filterPOSCategory(this, '')">Todos</button>` +
-        cats.map(c => `<button class="pos-cat-pill ${posActiveCategory === c ? 'active' : ''}" onclick="filterPOSCategory(this, '${c}')">${c}</button>`).join('');
+    const cats = [...new Set(products.map(p => p.category).filter(Boolean))].sort();
+    // data-cat en vez de meter el texto en onclick: una categoría como "Pa' picar" rompía el botón
+    bar.innerHTML = `<button class="pos-cat-pill ${posActiveCategory === '' ? 'active' : ''}" data-cat="" onclick="filterPOSCategory(this, this.dataset.cat)">Todos</button>` +
+        cats.map(c => `<button class="pos-cat-pill ${posActiveCategory === c ? 'active' : ''}" data-cat="${esc(c)}" onclick="filterPOSCategory(this, this.dataset.cat)">${esc(c)}</button>`).join('');
 }
 
 function filterPOSCategory(btn, cat) {
@@ -116,14 +119,39 @@ function filterPOSCategory(btn, cat) {
     renderPOSProducts();
 }
 
+const posNorm = t => String(t == null ? '' : t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+function posFilteredProducts() {
+    const raw = (document.getElementById('pos-search-input')?.value || '').trim();
+    let list = products.filter(p => p && p.name);
+    if (posActiveCategory) list = list.filter(p => p.category === posActiveCategory);
+    if (!raw) return list;
+    const code = list.filter(p => p.barcode && String(p.barcode) === raw);
+    if (code.length) return code;
+    const words = posNorm(raw).split(/\s+/).filter(Boolean);
+    return list.filter(p => { const hay = posNorm(p.name + ' ' + (p.category || '')); return words.every(w => hay.includes(w)); });
+}
+
+// Enter en el buscador agrega el producto (lectores de código de barras envían Enter)
+function attachPOSSearchKeys() {
+    const inp = document.getElementById('pos-search-input');
+    if (!inp || inp.dataset.gpKeys) return;
+    inp.dataset.gpKeys = '1';
+    inp.addEventListener('keydown', e => {
+        if (e.key !== 'Enter') return;
+        e.preventDefault();
+        if (!inp.value.trim()) return; // Enter con el buscador vacío no agrega nada
+        const list = posFilteredProducts();
+        if (!list.length) { showToast('No se encontró ese producto', 'warning'); return; }
+        addToPOS(list[0].id);
+        inp.value = '';
+        renderPOSProducts();
+    });
+}
+
 function renderPOSProducts() {
     const grid = document.getElementById('pos-products-grid');
     if (!grid) return;
-    const search = (document.getElementById('pos-search-input')?.value || '').toLowerCase();
-    
-    let filtered = products.filter(p => p.quantity > 0 || true); // Show all
-    if (posActiveCategory) filtered = filtered.filter(p => p.category === posActiveCategory);
-    if (search) filtered = filtered.filter(p => p.name.toLowerCase().includes(search) || p.category.toLowerCase().includes(search));
+    const filtered = posFilteredProducts();
 
     grid.innerHTML = filtered.map(p => {
         const stockClass = p.quantity === 0 ? 'out' : p.quantity <= (p.minStock || 5) ? 'low' : '';
@@ -193,7 +221,10 @@ function renderPOSCart() {
     if (countEl) countEl.textContent = `${totalItems} items`;
 
     if (posCart.length === 0) {
-        container.innerHTML = '<p class="pos-cart-empty">Toca un producto para agregarlo</p>';
+        const recent = (typeof lastPOSReceipt !== 'undefined' && lastPOSReceipt && Date.now() - new Date(lastPOSReceipt.date).getTime() < 10 * 60000) ? lastPOSReceipt : null;
+        container.innerHTML = '<p class="pos-cart-empty">Toca un producto para agregarlo</p>' + (recent
+            ? `<div style="text-align:center;margin-top:8px;"><button class="btn btn-sm btn-outline" onclick="reprintLastTicket()">🖨️ Imprimir ticket anterior (${formatCurrency(recent.total)}${recent.change ? ' · cambio ' + formatCurrency(recent.change) : ''})</button></div>`
+            : '');
         if (subtotalEl) subtotalEl.textContent = '$0';
         if (totalEl) totalEl.textContent = '$0';
         if (totalHidden) totalHidden.textContent = '$0';
@@ -248,8 +279,9 @@ let appointments = [];
 async function loadAppointments() {
     if (!currentUser) return;
     try {
-        const snap = await userCollection('appointments').orderBy('date', 'asc').limit(100).get();
-        appointments = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+        // Las más recientes/próximas (antes traía las 100 más antiguas y las nuevas no aparecían)
+        const snap = await userCollection('appointments').orderBy('date', 'desc').limit(200).get();
+        appointments = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => String(a.date).localeCompare(String(b.date)));
         renderAppointments();
     } catch (e) {}
 }
@@ -259,7 +291,7 @@ async function addAppointment() {
         title: '📅 Nueva Cita',
         fields: [
             { label: 'Nombre del cliente', placeholder: 'Ej: María López', type: 'text' },
-            { label: 'Fecha y hora', placeholder: '', type: 'datetime-local', defaultValue: new Date().toISOString().slice(0, 16) },
+            { label: 'Fecha y hora', placeholder: '', type: 'datetime-local', defaultValue: new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16) },
             { label: 'Servicio', placeholder: 'Ej: Corte de cabello', type: 'text' }
         ],
         confirmText: 'Agendar'
@@ -488,13 +520,16 @@ function getActivePromotions() {
 // ==========================================
 // #9 COMPARATIVA MES A MES
 // ==========================================
-function getMonthComparison() {
+function getMonthComparison(thisList, lastList) {
     const now = new Date();
-    const thisMonth = now.toISOString().slice(0, 7);
-    const lastMonth = new Date(now.getFullYear(), now.getMonth() - 1, 1).toISOString().slice(0, 7);
-
-    const thisMonthSales = sales.filter(s => s.date.startsWith(thisMonth));
-    const lastMonthSales = sales.filter(s => s.date.startsWith(lastMonth));
+    const thisStart = new Date(now.getFullYear(), now.getMonth(), 1).toISOString();
+    const lastStart = new Date(now.getFullYear(), now.getMonth() - 1, 1).toISOString();
+    // Mismo periodo del mes anterior (del 1 al mismo día y hora), para comparar parejo
+    const daysInLast = new Date(now.getFullYear(), now.getMonth(), 0).getDate();
+    const lastCut = new Date(now.getFullYear(), now.getMonth() - 1, Math.min(now.getDate(), daysInLast), now.getHours(), now.getMinutes()).toISOString();
+    const ok = s => s && !s.voided && typeof s.date === 'string';
+    const thisMonthSales = (thisList || sales).filter(s => ok(s) && s.date >= thisStart);
+    const lastMonthSales = (lastList || sales).filter(s => ok(s) && s.date >= lastStart && s.date < lastCut);
 
     const thisRevenue = thisMonthSales.reduce((s, v) => s + v.total, 0);
     const lastRevenue = lastMonthSales.reduce((s, v) => s + v.total, 0);
@@ -507,10 +542,20 @@ function getMonthComparison() {
     return { thisRevenue, lastRevenue, thisProfit, lastProfit, revenueChange, profitChange, thisCount: thisMonthSales.length, lastCount: lastMonthSales.length };
 }
 
-function renderMonthComparison() {
+let monthComparisonRunning = false;
+function renderMonthComparison(lists) {
     const container = document.getElementById('month-comparison');
     if (!container) return;
-    const data = getMonthComparison();
+    const data = lists ? getMonthComparison(lists[0], lists[1]) : getMonthComparison();
+    // Con muchas ventas, la app solo tiene las 200 más recientes: completar ambos meses (con caché)
+    if (!lists && window.GP && GP.data && !GP.data.loadedInfo().full && !monthComparisonRunning) {
+        monthComparisonRunning = true;
+        const tm = GP.data.periodBounds('month'), lm = GP.data.periodBounds('lastmonth');
+        Promise.all([GP.data.rangeSales(tm.start, tm.end), GP.data.rangeSales(lm.start, lm.end)])
+            .then(r => renderMonthComparison(r))
+            .catch(e => console.warn('Comparativa: no se pudo completar', e))
+            .finally(() => { monthComparisonRunning = false; });
+    }
     const arrow = (val) => val > 0 ? '📈' : val < 0 ? '📉' : '➡️';
     const color = (val) => val > 0 ? 'color:#10b981' : val < 0 ? 'color:#ef4444' : '';
     container.innerHTML = `
@@ -518,12 +563,12 @@ function renderMonthComparison() {
             <div style="background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:14px;text-align:center;">
                 <div style="font-size:0.8rem;color:var(--text-light);">Ventas este mes</div>
                 <div style="font-size:1.2rem;font-weight:800;">${formatCurrency(data.thisRevenue)}</div>
-                <div style="font-size:0.75rem;${color(data.revenueChange)}">${arrow(data.revenueChange)} ${data.revenueChange}% vs mes anterior</div>
+                <div style="font-size:0.75rem;${color(data.revenueChange)}">${arrow(data.revenueChange)} ${data.revenueChange}% vs mismo día del mes anterior</div>
             </div>
             <div style="background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:14px;text-align:center;">
                 <div style="font-size:0.8rem;color:var(--text-light);">Ganancia este mes</div>
                 <div style="font-size:1.2rem;font-weight:800;">${formatCurrency(data.thisProfit)}</div>
-                <div style="font-size:0.75rem;${color(data.profitChange)}">${arrow(data.profitChange)} ${data.profitChange}% vs mes anterior</div>
+                <div style="font-size:0.75rem;${color(data.profitChange)}">${arrow(data.profitChange)} ${data.profitChange}% vs mismo día del mes anterior</div>
             </div>
         </div>`;
 }
@@ -537,11 +582,16 @@ function predictStock() {
     const predictions = [];
     const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
 
+    // La app solo tiene las ventas más recientes: el promedio diario se calcula sobre los días cubiertos
+    const info = (typeof salesLoadInfo !== 'undefined' && salesLoadInfo) ? salesLoadInfo : null;
+    const oldest = sales.reduce((m, s) => (s && s.date && (!m || s.date < m)) ? s.date : m, null);
+    const coveredFrom = info && info.full ? oldest : (info && info.oldest) || oldest;
+    const spanDays = coveredFrom ? Math.max(1, Math.min(30, (Date.now() - new Date(coveredFrom).getTime()) / 86400000)) : 30;
     products.forEach(p => {
         // Calcular ventas de los últimos 30 días para este producto
-        const recentSales = sales.filter(s => s.productId === p.id && s.date >= thirtyDaysAgo);
-        const totalSold = recentSales.reduce((sum, s) => sum + s.quantity, 0);
-        const dailyAvg = totalSold / 30;
+        const recentSales = sales.filter(s => s.productId === p.id && !s.voided && s.date >= thirtyDaysAgo);
+        const totalSold = recentSales.reduce((sum, s) => sum + (Number(s.quantity) || 0), 0);
+        const dailyAvg = totalSold / spanDays;
 
         if (dailyAvg > 0 && p.quantity > 0) {
             const daysLeft = Math.floor(p.quantity / dailyAvg);
@@ -576,7 +626,12 @@ function renderStockPredictions() {
 // ==========================================
 // INICIALIZACIÓN DE MÓDULOS EXTRA
 // ==========================================
+let modulesExtraStarted = false;
+window.MODULES_EXTRA_RUN_ONCE = true; // app.js nueva llama initModulesExtra() cuando termina de cargar
 function initModulesExtra() {
+    if (modulesExtraStarted) return;
+    modulesExtraStarted = true;
+    attachPOSSearchKeys();
     initBarcodeScanner();
     loadAppointments();
     loadDebts();
@@ -596,7 +651,12 @@ function initModulesExtra() {
 }
 
 // Ejecutar cuando la app esté lista (después de initApp, con delay mayor)
-setTimeout(() => { if (typeof currentUser !== 'undefined' && currentUser) initModulesExtra(); }, 3000);
+// Respaldo para la versión anterior de app.js (que no llama initModulesExtra): reintenta hasta que haya sesión
+(function fallbackInitModulesExtra(n) {
+    if (modulesExtraStarted || window.APP_CALLS_MODULES_EXTRA) return;
+    if (typeof currentUser !== 'undefined' && currentUser) { initModulesExtra(); return; }
+    if (n < 40) setTimeout(() => fallbackInitModulesExtra(n + 1), 1500);
+})(0);
 
 
 
@@ -1246,8 +1306,15 @@ async function updateDeliveryStatus(id,newStatus){
 async function loadDeliveryOrders() {
     if (!currentUser) return;
     try {
-        const snap = await userCollection('deliveryOrders').orderBy('date', 'desc').limit(20).get();
-        deliveryOrders = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+        // Abiertos (todos) + los últimos entregados. Antes: solo los 20 más recientes, y en días
+        // con muchos pedidos los abiertos más viejos desaparecían.
+        const [openSnap, recentSnap] = await Promise.all([
+            userCollection('deliveryOrders').where('status', 'in', ['pendiente', 'preparando', 'listo']).get(),
+            userCollection('deliveryOrders').orderBy('date', 'desc').limit(15).get()
+        ]);
+        const byId = new Map();
+        [...openSnap.docs, ...recentSnap.docs].forEach(d => byId.set(d.id, { id: d.id, ...d.data() }));
+        deliveryOrders = [...byId.values()].sort((a, b) => String(b.date).localeCompare(String(a.date)));
         renderDeliveryOrders();
     } catch (e) {}
 }

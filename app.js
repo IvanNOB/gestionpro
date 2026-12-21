@@ -18,21 +18,21 @@ function showModal({ title, fields, confirmText, cancelText, onConfirm }) {
 
         const fieldsHTML = fields.map((f, i) => {
             if (f.type === 'select') {
-                const options = f.options.map(o => `<option value="${o.value}" ${o.value === f.defaultValue ? 'selected' : ''}>${o.label}</option>`).join('');
+                const options = f.options.map(o => `<option value="${esc(o.value)}" ${o.value === f.defaultValue ? 'selected' : ''}>${esc(o.label)}</option>`).join('');
                 return `<div style="margin-bottom:14px;">
                     <label style="display:block;font-size:0.78rem;font-weight:600;color:#475569;margin-bottom:5px;">${f.label}</label>
                     <select id="modal-field-${i}" style="width:100%;padding:10px 13px;border:1px solid #e2e8f0;border-radius:8px;font-size:0.88rem;background:#f8fafc;color:#1e293b;outline:none;transition:border 0.2s;" onfocus="this.style.borderColor='#635bff';this.style.boxShadow='0 0 0 3px rgba(99,91,255,0.12)'" onblur="this.style.borderColor='#e2e8f0';this.style.boxShadow='none'">${options}</select>
                 </div>`;
             }
             return `<div style="margin-bottom:14px;">
-                <label style="display:block;font-size:0.78rem;font-weight:600;color:#475569;margin-bottom:5px;">${f.label}</label>
-                <input id="modal-field-${i}" type="${f.type || 'text'}" value="${f.defaultValue || ''}" placeholder="${f.placeholder || ''}" ${f.min !== undefined ? `min="${f.min}"` : ''} ${f.step ? `step="${f.step}"` : ''} style="width:100%;padding:10px 13px;border:1px solid #e2e8f0;border-radius:8px;font-size:0.88rem;background:#f8fafc;color:#1e293b;outline:none;transition:border 0.2s;font-family:${f.type === 'number' ? "'JetBrains Mono',monospace" : 'inherit'};" onfocus="this.style.borderColor='#635bff';this.style.boxShadow='0 0 0 3px rgba(99,91,255,0.12)'" onblur="this.style.borderColor='#e2e8f0';this.style.boxShadow='none'">
+                <label style="display:block;font-size:0.78rem;font-weight:600;color:#475569;margin-bottom:5px;">${esc(f.label)}</label>
+                <input id="modal-field-${i}" type="${f.type || 'text'}" value="${esc(f.defaultValue == null ? '' : f.defaultValue)}" placeholder="${esc(f.placeholder || '')}" ${f.min !== undefined ? `min="${f.min}"` : ''} ${f.step ? `step="${f.step}"` : ''} style="width:100%;padding:10px 13px;border:1px solid #e2e8f0;border-radius:8px;font-size:0.88rem;background:#f8fafc;color:#1e293b;outline:none;transition:border 0.2s;font-family:${f.type === 'number' ? "'JetBrains Mono',monospace" : 'inherit'};" onfocus="this.style.borderColor='#635bff';this.style.boxShadow='0 0 0 3px rgba(99,91,255,0.12)'" onblur="this.style.borderColor='#e2e8f0';this.style.boxShadow='none'">
             </div>`;
         }).join('');
 
         overlay.innerHTML = `
             <div style="background:white;border-radius:16px;padding:28px 24px;max-width:420px;width:100%;box-shadow:0 20px 60px rgba(0,0,0,0.15);animation:modalSlideIn 0.25s cubic-bezier(0.16,1,0.3,1);">
-                <h3 style="font-size:1.1rem;font-weight:700;color:#1e293b;margin-bottom:18px;letter-spacing:-0.02em;">${title}</h3>
+                <h3 style="font-size:1.1rem;font-weight:700;color:#1e293b;margin-bottom:18px;letter-spacing:-0.02em;">${esc(title)}</h3>
                 <div>${fieldsHTML}</div>
                 <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:20px;">
                     <button id="modal-cancel-btn" style="padding:9px 18px;border:1px solid #e2e8f0;border-radius:8px;background:#f8fafc;color:#475569;font-size:0.82rem;font-weight:600;cursor:pointer;transition:all 0.2s;">${cancelText || 'Cancelar'}</button>
@@ -183,6 +183,8 @@ function setButtonLoading(btn, loading) {
 // Estado Global
 let products = [];
 let sales = [];
+let salesLoadInfo = null;
+window.APP_CALLS_MODULES_EXTRA = true; // esta versión inicia los módulos extra al terminar de cargar // { full: true si se cargaron todas, oldest: fecha de la venta más antigua cargada }
 let history = [];
 let clients = [];
 let suppliers = [];
@@ -437,6 +439,12 @@ async function initApp() {
         loadCustomization();
         // Tutorial desactivado
         initPlanSystem();
+        // El plan vuelve a mostrar secciones: reaplicar las restricciones del rol después
+        const roleNow = sessionStorage.getItem('activeRole');
+        if (roleNow && roleNow !== 'owner') applyRoleRestrictions(roleNow);
+        updateLastBackupLabel();
+        // Módulos extra (fiados, citas, para llevar, tarjetas del dashboard) cuando ya hay datos
+        if (typeof initModulesExtra === 'function' && window.MODULES_EXTRA_RUN_ONCE) initModulesExtra();
     } catch (error) {
         console.error('Error inicializando app:', error);
         showToast('Error cargando datos. Intenta recargar.', 'error');
@@ -524,11 +532,8 @@ function applyRoleRestrictions(role) {
         document.querySelectorAll('#btn-export-csv, #btn-import-csv, #btn-export-sales, #btn-export-report, #btn-clear-history, #btn-clear-all, #btn-save-settings, #btn-backup, #btn-restore').forEach(el => {
             if (el) el.style.display = 'none';
         });
-        setTimeout(() => {
-            document.querySelectorAll('.action-btn').forEach(btn => {
-                btn.style.display = 'none';
-            });
-        }, 500);
+        // Clase en <body>: los botones de editar/eliminar siguen ocultos aunque la tabla se redibuje
+        document.body.classList.add('role-caja');
     }
 }
 
@@ -571,6 +576,7 @@ async function loadAllData() {
 
         products = productsSnap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
         sales = salesSnap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+        salesLoadInfo = { full: salesSnap.size < 200, oldest: sales.length ? sales[sales.length - 1].date : null };
         rebuildProductsIndex();
 
         // FASE 2: Datos secundarios (en background, no bloquean UI)
@@ -697,6 +703,10 @@ function initNavigation() {
             if (section === 'insumos') renderInsumos();
             if (section === 'recipes') { updateRecipeProductList(); renderRecipes(); }
             if (section === 'mesas') { loadMesas(); }
+            // Listas que se crean desde otros equipos: recargar al entrar
+            if (section === 'delivery' && typeof loadDeliveryOrders === 'function') loadDeliveryOrders();
+            if (section === 'debts' && typeof loadDebts === 'function') loadDebts();
+            if (section === 'appointments' && typeof loadAppointments === 'function') loadAppointments();
         });
     });
 
@@ -861,14 +871,17 @@ function handleProductSubmit(e) {
     const category = categorySelect === '__custom__' ? categoryCustom : categorySelect;
     const quantity = parseInt(document.getElementById('product-quantity').value) || 0;
     const cost = parseFloat(document.getElementById('product-cost').value) || 0;
-    const margin = parseFloat(document.getElementById('profit-margin').value) || 30;
-    const minStock = parseInt(document.getElementById('product-min-stock').value) || 5;
+    const marginRaw = parseFloat(document.getElementById('profit-margin').value);
+    const margin = Number.isFinite(marginRaw) ? marginRaw : 30;
+    const minStockRaw = parseInt(document.getElementById('product-min-stock').value);
+    const minStock = Number.isFinite(minStockRaw) && minStockRaw >= 0 ? minStockRaw : 5;
     const supplier = document.getElementById('product-supplier').value.trim();
     let price = parseFloat(document.getElementById('product-price').value);
 
     if (!price || price <= 0) price = calculateSuggestedPrice(cost, margin);
     if (!name || !category || cost <= 0) {
-        showToast('Completa nombre, categoría y costo.', 'error');
+        setButtonLoading(btn, false);
+        showToast('Completa nombre, categoría y costo (mayor a 0).', 'error');
         return;
     }
 
@@ -1088,8 +1101,24 @@ function updateSalePreview() {
 }
 
 
+let saleSubmitBusy = false;
 async function handleSaleSubmit(e) {
     e.preventDefault();
+    if (saleSubmitBusy) return; // evita ventas duplicadas por doble clic
+    saleSubmitBusy = true;
+    const submitBtn = e.target.querySelector('button[type="submit"]');
+    if (submitBtn) submitBtn.disabled = true;
+    try { await handleSaleSubmitInner(e); }
+    finally { saleSubmitBusy = false; if (submitBtn) submitBtn.disabled = false; }
+}
+
+// Espera la confirmación del servidor solo unos segundos: sin internet la venta queda guardada
+// en el equipo y se sincroniza sola al volver la conexión (persistencia offline de Firestore).
+function withTimeout(promise, ms) {
+    return Promise.race([promise, new Promise(resolve => setTimeout(() => resolve('timeout'), ms))]);
+}
+
+async function handleSaleSubmitInner(e) {
     const productId = document.getElementById('sale-product').value;
     const qty = parseInt(document.getElementById('sale-quantity').value) || 0;
     const customPrice = parseFloat(document.getElementById('sale-price').value);
@@ -1121,21 +1150,35 @@ async function handleSaleSubmit(e) {
         soldBy: sessionStorage.getItem('activeEmployee') || 'Dueño'
     };
 
+    // Efectivo: preguntar con cuánto paga y mostrar el cambio
+    if (method === 'Efectivo' && window.GP && GP.askCashReceived) {
+        const cash = await GP.askCashReceived(total);
+        if (!cash) { showToast('Cobro cancelado', 'info'); return; }
+        sale.received = cash.received;
+        sale.change = cash.change;
+    }
+
     sales.push(sale);
     // Descontar stock
     const idx = products.findIndex(p => p.id === productId);
     products[idx].quantity -= qty;
 
     try {
-        await saveSale(sale);
-        await saveProduct(products[idx]);
+        const saved = await withTimeout(saveSale(sale), 4000);
+        // Solo el campo de stock, con incremento: no pisa precios ni stock cambiados en otro equipo
+        withTimeout(firestoreOperation(() => userCollection('products').doc(productId).update({
+            quantity: firebase.firestore.FieldValue.increment(-qty), updatedAt: new Date().toISOString()
+        })), 4000);
         deductInsumosFromSale(productId, qty);
         addHistory('sale', `Venta: ${qty}x ${product.name} por ${formatCurrency(sale.total)}`);
         // Invalidar caché de datos de negocio tras nueva venta
         AppCache.invalidateBusinessData();
         renderAll();
         renderGoalProgress();
-        showToast(`Venta registrada: ${qty}x ${product.name}`, 'success');
+        const changeTxt = sale.change ? ` · Cambio: ${formatCurrency(sale.change)}` : '';
+        showToast(saved === 'timeout'
+            ? `Venta guardada en este equipo (se enviará al volver internet)${changeTxt}`
+            : `Venta registrada: ${qty}x ${product.name}${changeTxt}`, 'success');
         // Vibración haptic en celular al confirmar venta
         if (navigator.vibrate) navigator.vibrate(100);
         lastSale = sale;
@@ -1333,10 +1376,10 @@ function renderSalesTable() {
     const search = searchEl ? searchEl.value.toLowerCase().trim() : '';
 
     let filtered = [...sales].sort((a,b) => new Date(b.date) - new Date(a.date));
-    if (from) filtered = filtered.filter(s => s.date >= from);
-    if (to) filtered = filtered.filter(s => s.date <= to + 'T23:59:59');
-    if (search) filtered = filtered.filter(s => 
-        s.productName.toLowerCase().includes(search) || 
+    if (from) filtered = filtered.filter(s => localDateStr(s.date) >= from);
+    if (to) filtered = filtered.filter(s => localDateStr(s.date) <= to);
+    if (search) filtered = filtered.filter(s =>
+        String(s.productName || '').toLowerCase().includes(search) ||
         (s.client || '').toLowerCase().includes(search)
     );
 
@@ -1385,19 +1428,21 @@ function updateDashboardStats() {
         const revenue = products.reduce((s,p) => s + (p.price * p.quantity), 0);
         const profit = revenue - investment;
 
-        const salesToday = sales.filter(s => localDateStr(s.date) === today);
-        const salesTodayTotal = salesToday.reduce((s,v) => s + v.total, 0);
+        const salesToday = sales.filter(s => !s.voided && localDateStr(s.date) === today);
+        const salesTodayTotal = salesToday.reduce((s,v) => s + (Number(v.total) || 0), 0);
 
-        const salesMonth = sales.filter(s => localDateStr(s.date).startsWith(thisMonth));
-        const salesMonthTotal = salesMonth.reduce((s,v) => s + v.total, 0);
+        const salesMonth = sales.filter(s => !s.voided && localDateStr(s.date).startsWith(thisMonth));
+        const salesMonthTotal = salesMonth.reduce((s,v) => s + (Number(v.total) || 0), 0);
 
-        const profitMonth = salesMonth.reduce((s,v) => s + v.profit, 0);
-        const expensesMonth = expenses.filter(e => e.date.startsWith(thisMonth)).reduce((s,e) => s + e.amount, 0);
+        const profitMonth = salesMonth.reduce((s,v) => s + (Number(v.profit) || 0), 0);
+        const expensesMonth = expenseTotalFor(thisMonth);
         const netProfitMonth = profitMonth - expensesMonth;
+        const profitToday = salesToday.reduce((s,v) => s + (Number(v.profit) || 0), 0);
+        const netProfitToday = profitToday - expenseTotalFor(today);
 
         stats = {
             totalProducts, totalStock, investment, profit,
-            salesTodayTotal, salesMonthTotal, expensesMonth, netProfitMonth,
+            salesTodayTotal, salesMonthTotal, expensesMonth, netProfitMonth, netProfitToday,
             productCount: products.length, salesCount: sales.length, expenseCount: expenses.length
         };
 
@@ -1412,15 +1457,60 @@ function updateDashboardStats() {
     setText('dash-sales-today', formatCurrency(stats.salesTodayTotal));
     setText('dash-sales-month', formatCurrency(stats.salesMonthTotal));
     setText('dash-expenses-month', formatCurrency(stats.expensesMonth));
-    setText('dash-net-profit', formatCurrency(stats.netProfitMonth));
+    // La tarjeta dice "Ganancia neta HOY": antes mostraba la del mes
+    setText('dash-net-profit', formatCurrency(stats.netProfitToday));
+    setText('dash-net-profit-sub', 'Mes: ' + formatCurrency(stats.netProfitMonth) + ' (ventas − costos − gastos)');
     const netEl = document.getElementById('dash-net-profit');
-    if (netEl) netEl.style.color = stats.netProfitMonth >= 0 ? 'var(--success)' : 'var(--danger)';
+    if (netEl) netEl.style.color = stats.netProfitToday >= 0 ? 'var(--success)' : 'var(--danger)';
 
-    // Stock critical and low counters
-    const stockCritical = products.filter(p => p.quantity === 0).length;
+    // Stock critical and low counters (negativo también es agotado)
+    const stockCritical = products.filter(p => (Number(p.quantity) || 0) <= 0).length;
     const stockLow = products.filter(p => p.quantity > 0 && p.quantity <= (p.minStock || 5)).length;
     setText('dash-stock-critical', stockCritical);
     setText('dash-stock-low', stockLow);
+
+    // Completar hoy/mes con las ventas que no caben en las 200 cargadas
+    refreshPeriodTotals();
+}
+
+// Gastos de un día ('YYYY-MM-DD') o mes ('YYYY-MM') en hora local
+function expenseTotalFor(prefix) {
+    return expenses.filter(e => e && e.date && localDateStr(e.date).startsWith(prefix))
+        .reduce((s, e) => s + (Number(e.amount) || 0), 0);
+}
+
+// Ventas sin anular (las anuladas no cuentan en totales ni reportes)
+function activeSales(list) { return (list || sales).filter(s => s && !s.voided); }
+
+// La app carga solo las 200 ventas más recientes. En negocios con muchas ventas eso son
+// 2-4 días, y "Ventas mes", la meta y la ganancia salían incompletos. Aquí se completan con
+// una consulta por rango de fechas (con caché, para gastar pocas lecturas de Firebase).
+let accurateMonthSales = null;
+let periodTotalsRunning = false;
+async function refreshPeriodTotals() {
+    if (!window.GP || !GP.data || periodTotalsRunning) return;
+    if (GP.data.loadedInfo().full) { accurateMonthSales = null; return; }
+    periodTotalsRunning = true;
+    try {
+        const now = new Date();
+        const d = GP.data.periodBounds('today', now), m = GP.data.periodBounds('month', now);
+        const [dayList, monthList] = await Promise.all([GP.data.rangeSales(d.start, d.end), GP.data.rangeSales(m.start, m.end)]);
+        const t = GP.data.summarize(dayList), mo = GP.data.summarize(monthList);
+        const today = localDateStr(now);
+        accurateMonthSales = mo.total;
+        setText('dash-sales-today', formatCurrency(t.total));
+        setText('dash-sales-month', formatCurrency(mo.total));
+        const netToday = t.profit - expenseTotalFor(today);
+        setText('dash-net-profit', formatCurrency(netToday));
+        setText('dash-net-profit-sub', 'Mes: ' + formatCurrency(mo.profit - expenseTotalFor(today.slice(0, 7))) + ' (ventas − costos − gastos)');
+        const netEl = document.getElementById('dash-net-profit');
+        if (netEl) netEl.style.color = netToday >= 0 ? 'var(--success)' : 'var(--danger)';
+        renderGoalProgress();
+    } catch (e) {
+        console.warn('No se pudieron completar los totales del periodo:', e);
+    } finally {
+        periodTotalsRunning = false;
+    }
 }
 
 function setText(id, value) {
@@ -1523,7 +1613,7 @@ function renderSalesWeekChart() {
             const d = new Date(); d.setDate(d.getDate() - i);
             const key = localDateStr(d);
             const label = d.toLocaleDateString('es-MX', {weekday:'short', day:'numeric'});
-            const total = sales.filter(s => localDateStr(s.date) === key).reduce((sum,s) => sum+s.total, 0);
+            const total = activeSales().filter(s => localDateStr(s.date) === key).reduce((sum,s) => sum+s.total, 0);
             data.push({label, total});
         }
         return data;
@@ -1543,7 +1633,7 @@ function renderTopProductsChart() {
     const ctx = document.getElementById('chart-top-products');
     if (!ctx) return;
     const productSales = {};
-    sales.forEach(s => { productSales[s.productName] = (productSales[s.productName]||0) + s.quantity; });
+    activeSales().forEach(s => { productSales[s.productName] = (productSales[s.productName]||0) + s.quantity; });
     const sorted = Object.entries(productSales).sort((a,b) => b[1]-a[1]).slice(0,5);
     charts.topProducts = new Chart(ctx, {
         type: 'doughnut',
@@ -1575,7 +1665,7 @@ function renderProfitCategoryChart() {
     const ctx = document.getElementById('chart-profit-category');
     if (!ctx) return;
     const catProfit = {};
-    sales.forEach(s => {
+    activeSales().forEach(s => {
         const product = productsIndex.get(s.productId);
         const category = product?.category || 'Otro';
         catProfit[category] = (catProfit[category] || 0) + s.profit;
@@ -1835,7 +1925,7 @@ function generateAlerts() {
 
     // Pre-calcular ventas por producto una sola vez
     const salesByProduct = new Map();
-    sales.forEach(s => {
+    activeSales().forEach(s => {
         if (!salesByProduct.has(s.productId)) salesByProduct.set(s.productId, []);
         salesByProduct.get(s.productId).push(s);
     });
@@ -1895,19 +1985,78 @@ function renderAlerts() {
 // ==========================================
 // REPORTES
 // ==========================================
+// Reportes por periodo (Hoy, Ayer, 7 días, Este mes, Mes anterior) con TODAS las ventas del
+// periodo, no solo las 200 cargadas. Las anuladas no cuentan.
+let reportPeriod = 'month';
+let reportRenderSeq = 0;
+let lastReportData = null;
 function renderReports() {
-    renderTopProductsReport();
-    renderCategoryReport();
-    renderMonthlyReport();
-    renderEmployeeReport();
+    ensureReportPeriodBar();
+    const seq = ++reportRenderSeq;
+    if (!window.GP || !GP.data) { renderReportTables(activeSales()); return; }
+    const b = GP.data.periodBounds(reportPeriod) || GP.data.periodBounds('month');
+    const quick = activeSales().filter(s => s.date >= b.start && s.date < b.end);
+    renderReportTables(quick, b, !GP.data.loadedInfo().full);
+    if (GP.data.loadedInfo().full) return;
+    GP.data.rangeSales(b.start, b.end).then(list => {
+        if (seq !== reportRenderSeq) return;
+        renderReportTables(activeSales(list), b, false);
+    }).catch(err => {
+        console.warn('Reportes: no se pudo completar el periodo', err);
+        const note = document.getElementById('report-note');
+        if (note) note.textContent = '⚠️ No se pudieron cargar todas las ventas del periodo (revisa la conexión). Se muestran las disponibles.';
+    });
 }
 
-function renderTopProductsReport() {
+function ensureReportPeriodBar() {
+    const page = document.getElementById('page-reports');
+    if (!page || document.getElementById('report-period-bar') || !window.GP) return;
+    const header = page.querySelector('.page-header');
+    const wrap = document.createElement('div');
+    const opts = [['today', 'Hoy'], ['yesterday', 'Ayer'], ['week', '7 días'], ['month', 'Este mes'], ['lastmonth', 'Mes anterior']];
+    wrap.innerHTML = `<div class="gp-period" id="report-period-bar">${opts.map(([k, l]) => `<button type="button" data-p="${k}" class="${k === reportPeriod ? 'gp-on' : ''}">${l}</button>`).join('')}<button type="button" data-p="wa" title="Enviar el resumen de hoy por WhatsApp">📲 Resumen de hoy</button></div><div class="gp-summary" id="report-summary"></div><div class="gp-note" id="report-note"></div>`;
+    header.insertAdjacentElement('afterend', wrap);
+    wrap.querySelector('#report-period-bar').addEventListener('click', e => {
+        const b = e.target.closest('button[data-p]');
+        if (!b) return;
+        if (b.dataset.p === 'wa') { GP.whatsappDaySummary(); return; }
+        reportPeriod = b.dataset.p;
+        wrap.querySelectorAll('#report-period-bar button[data-p]').forEach(x => x.classList.toggle('gp-on', x.dataset.p === reportPeriod));
+        renderReports();
+    });
+}
+
+function renderReportTables(list, bounds, loading) {
+    lastReportData = { list, bounds };
+    renderReportSummary(list, bounds, loading);
+    renderTopProductsReport(list);
+    renderCategoryReport(list);
+    renderMonthlyReport(list);
+    renderEmployeeReport(list);
+}
+
+function renderReportSummary(list, bounds, loading) {
+    const box = document.getElementById('report-summary');
+    if (!box || !window.GP) return;
+    const r = GP.data.summarize(list);
+    const peak = Object.entries(r.byHour).sort((a, b) => b[1] - a[1])[0];
+    const card = (label, value) => `<div class="gp-card"><small>${label}</small><b>${value}</b></div>`;
+    box.innerHTML = card('Ventas', formatCurrency(r.total))
+        + card('Ganancia estimada', formatCurrency(r.profit))
+        + card('Unidades vendidas', r.units.toLocaleString('es-CO'))
+        + Object.entries(r.byMethod).sort((a, b) => b[1] - a[1]).map(([m, v]) => card(esc(m), formatCurrency(v))).join('')
+        + (peak ? card('Hora más fuerte', `${String(peak[0]).padStart(2, '0')}:00 – ${String((+peak[0] + 1) % 24).padStart(2, '0')}:00`) : '')
+        + (r.voided ? card('Anuladas (no cuentan)', r.voided) : '');
+    const note = document.getElementById('report-note');
+    if (note) note.textContent = loading ? '⏳ Completando las ventas del periodo…' : (bounds ? `Periodo: ${bounds.label}. Incluye todas las ventas del periodo; las anuladas no cuentan.` : '');
+}
+
+function renderTopProductsReport(list = activeSales()) {
     const tbody = document.getElementById('report-top-products');
 
     // Pre-calcular ventas por producto en un solo pass
     const productSalesMap = new Map();
-    sales.forEach(s => {
+    list.forEach(s => {
         if (!productSalesMap.has(s.productId)) {
             productSalesMap.set(s.productId, { sold: 0, totalProfit: 0 });
         }
@@ -1918,7 +2067,7 @@ function renderTopProductsReport() {
 
     const productStats = products.map(p => {
         const salesData = productSalesMap.get(p.id) || { sold: 0, totalProfit: 0 };
-        const margin = ((p.price - p.cost) / p.cost * 100).toFixed(1);
+        const margin = p.cost > 0 ? ((p.price - p.cost) / p.cost * 100).toFixed(1) : '—';
         return { name: p.name, margin, profitUnit: p.price - p.cost, sold: salesData.sold, totalProfit: salesData.totalProfit };
     });
 
@@ -1933,7 +2082,7 @@ function renderTopProductsReport() {
     </tr>`).join('') || '<tr><td colspan="6" style="text-align:center;color:var(--text-light);">No hay datos</td></tr>';
 }
 
-function renderCategoryReport() {
+function renderCategoryReport(list = activeSales()) {
     const tbody = document.getElementById('report-categories');
     const cats = {};
     products.forEach(p => {
@@ -1941,7 +2090,7 @@ function renderCategoryReport() {
         cats[p.category].count++;
         cats[p.category].investment += p.cost * p.quantity;
     });
-    sales.forEach(s => {
+    list.forEach(s => {
         const product = productsIndex.get(s.productId);
         const cat = product ? product.category : 'Otro';
         if (!cats[cat]) cats[cat] = { count: 0, investment: 0, sales: 0, profit: 0 };
@@ -1963,21 +2112,22 @@ function renderCategoryReport() {
 }
 
 
-function renderMonthlyReport() {
+function renderMonthlyReport(list = activeSales()) {
     const tbody = document.getElementById('report-monthly');
     const months = {};
-    sales.forEach(s => {
-        const month = s.date.slice(0,7);
+    list.forEach(s => {
+        if (!s.date) return;
+        const month = localDateStr(s.date).slice(0,7);
         if (!months[month]) months[month] = { count: 0, revenue: 0, costs: 0, profit: 0 };
-        months[month].count += s.quantity;
-        months[month].revenue += s.total;
-        months[month].costs += s.cost * s.quantity;
-        months[month].profit += s.profit;
+        months[month].count += Number(s.quantity) || 0;
+        months[month].revenue += Number(s.total) || 0;
+        months[month].costs += (Number(s.cost) || 0) * (Number(s.quantity) || 0);
+        months[month].profit += Number(s.profit) || 0;
     });
     const entries = Object.entries(months).sort((a,b) => b[0].localeCompare(a[0]));
     tbody.innerHTML = entries.map(([month, d]) => {
-        const date = new Date(month + '-01');
-        const label = date.toLocaleDateString('es-MX', { month: 'long', year: 'numeric' });
+        const [yy, mm] = month.split('-').map(Number);
+        const label = new Date(yy, mm - 1, 1).toLocaleDateString('es-CO', { month: 'long', year: 'numeric' });
         return `<tr>
             <td>${label}</td>
             <td>${d.count}</td>
@@ -1991,12 +2141,12 @@ function renderMonthlyReport() {
 // ==========================================
 // REPORTE POR EMPLEADO
 // ==========================================
-function renderEmployeeReport() {
+function renderEmployeeReport(list = activeSales()) {
     const tbody = document.getElementById('report-employees');
     if (!tbody) return;
 
     const empSales = {};
-    sales.forEach(s => {
+    list.forEach(s => {
         const emp = s.soldBy || 'Dueño';
         if (!empSales[emp]) empSales[emp] = { count: 0, revenue: 0, profit: 0 };
         empSales[emp].count += s.quantity;
@@ -2058,21 +2208,42 @@ function exportCSV() {
     showToast('Inventario exportado', 'success');
 }
 
-function exportSalesCSV() {
-    const headers = ['Fecha','Producto','Cantidad','Precio','Total','Ganancia','Método','Cliente'];
-    const rows = sales.map(s => [s.date,s.productName,s.quantity,s.price,s.total,s.profit,s.method,s.client||'']);
-    downloadCSV([headers,...rows], 'ventas.csv');
-    showToast('Ventas exportadas', 'success');
+async function exportSalesCSV() {
+    const headers = ['Fecha','Hora','Producto','Cantidad','Precio','Total','Ganancia','Método','Cliente','Vendió','Estado'];
+    let list = sales, name = 'ventas.csv';
+    if (window.GP && GP.data) {
+        const from = (document.getElementById('sales-date-from') || {}).value;
+        const to = (document.getElementById('sales-date-to') || {}).value;
+        let b;
+        if (from || to) {
+            const f0 = from ? new Date(from + 'T00:00:00') : new Date(new Date().getFullYear(), new Date().getMonth(), 1);
+            const t0 = to ? new Date(to + 'T00:00:00') : new Date();
+            b = { start: GP.data.dayStart(f0), end: GP.data.dayStart(new Date(t0.getFullYear(), t0.getMonth(), t0.getDate() + 1)) };
+        } else b = GP.data.periodBounds('month');
+        try {
+            showToast('Preparando el archivo…', 'info');
+            list = await GP.data.rangeSales(b.start, b.end);
+            name = `ventas-${localDateStr(b.start)}-a-${localDateStr(new Date(new Date(b.end).getTime() - 1))}.csv`;
+        } catch (e) { console.warn(e); }
+    }
+    const rows = [...list].sort((a, b) => String(a.date).localeCompare(String(b.date))).map(s => {
+        const d = new Date(s.date);
+        return [localDateStr(s.date), isNaN(d) ? '' : d.toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' }), s.productName, s.quantity, s.price, s.total, s.profit, s.method, s.client || '', s.soldBy || '', s.voided ? 'Anulada' : 'OK'];
+    });
+    downloadCSV([headers, ...rows], name);
+    showToast(`Ventas exportadas (${rows.length})`, 'success');
 }
 
 function exportReport() {
     const lines = ['=== REPORTE DE NEGOCIO ===', ''];
-    lines.push(`Fecha: ${new Date().toLocaleDateString('es-MX')}`);
+    const rep = lastReportData && lastReportData.list ? lastReportData.list : activeSales();
+    lines.push(`Fecha: ${new Date().toLocaleDateString('es-CO')}`);
+    if (lastReportData && lastReportData.bounds) lines.push(`Periodo: ${lastReportData.bounds.label}`);
     lines.push(`Productos: ${products.length}`);
     lines.push(`Inversión Total: ${formatCurrency(products.reduce((s,p)=>s+p.cost*p.quantity,0))}`);
-    lines.push(`Ventas Totales: ${sales.length}`);
-    lines.push(`Ingresos: ${formatCurrency(sales.reduce((s,v)=>s+v.total,0))}`);
-    lines.push(`Ganancias: ${formatCurrency(sales.reduce((s,v)=>s+v.profit,0))}`);
+    lines.push(`Ventas (ítems): ${rep.length}`);
+    lines.push(`Ingresos: ${formatCurrency(rep.reduce((s,v)=>s+(Number(v.total)||0),0))}`);
+    lines.push(`Ganancias: ${formatCurrency(rep.reduce((s,v)=>s+(Number(v.profit)||0),0))}`);
     lines.push('');
     lines.push('--- Productos ---');
     products.forEach(p => lines.push(`${p.name} | Stock:${p.quantity} | Costo:${p.cost} | Precio:${p.price}`));
@@ -2086,7 +2257,7 @@ function importCSV(e) {
     if (!file) return;
     const reader = new FileReader();
     reader.onload = function(ev) {
-        const lines = ev.target.result.split('\n').filter(l => l.trim());
+        const lines = ev.target.result.replace(/^\ufeff/, '').split(/\r?\n/).filter(l => l.trim());
         if (lines.length < 2) { showToast('Archivo vacío o inválido', 'error'); return; }
         let imported = 0;
         for (let i = 1; i < lines.length; i++) {
@@ -2113,8 +2284,8 @@ function importCSV(e) {
 }
 
 function downloadCSV(rows, filename) {
-    const csv = rows.map(r => r.map(v => `"${v}"`).join(',')).join('\n');
-    const blob = new Blob([csv], {type:'text/csv'});
+    const csv = rows.map(r => r.map(v => `"${String(v == null ? '' : v).replace(/"/g, '""')}"`).join(',')).join('\n');
+    const blob = new Blob(['\ufeff' + csv], {type:'text/csv;charset=utf-8'});
     downloadBlob(blob, filename);
 }
 
@@ -2187,16 +2358,51 @@ function initBackup() {
     document.getElementById('file-restore').addEventListener('change', restoreBackup);
 }
 
-function createBackup() {
-    const backup = {
-        version: '5.0-firebase',
-        date: new Date().toISOString(),
-        businessName: settings.businessName,
-        products, sales, history, clients, suppliers, expenses, insumos, recipes, settings
-    };
-    const blob = new Blob([JSON.stringify(backup, null, 2)], {type:'application/json'});
-    downloadBlob(blob, `backup-${settings.businessName.replace(/\s+/g,'-')}-${new Date().toISOString().split('T')[0]}.json`);
-    showToast('Backup creado exitosamente', 'success');
+const BACKUP_COLLECTIONS = ['products', 'sales', 'history', 'clients', 'suppliers', 'expenses', 'insumos', 'recipes', 'mesas', 'employees', 'debts', 'appointments', 'deliveryOrders', 'cashCloses', 'cashOpenings', 'cashMovements'];
+// Al restaurar solo se escriben estas (nunca el estado interno de la caja ni empleados/PIN)
+const RESTORE_COLLECTIONS = ['products', 'sales', 'history', 'clients', 'suppliers', 'expenses', 'insumos', 'recipes', 'mesas', 'debts', 'appointments'];
+
+// Antes la copia guardaba solo lo que había en memoria (200 ventas, sin mesas, fiados, citas...).
+// Ahora descarga cada colección completa, por páginas.
+async function createBackup() {
+    const btn = document.getElementById('btn-backup');
+    if (btn && btn.disabled) return;
+    setButtonLoading(btn, true);
+    try {
+        const backup = { version: '6.0-firebase', date: new Date().toISOString(), businessName: settings.businessName, settings };
+        for (const col of BACKUP_COLLECTIONS) {
+            if (btn) btn.textContent = `⏳ ${col}...`;
+            const rows = [];
+            let last = null;
+            for (let page = 0; page < 200; page++) {
+                let q = userCollection(col).orderBy(firebase.firestore.FieldPath.documentId()).limit(500);
+                if (last) q = q.startAfter(last);
+                const snap = await q.get();
+                snap.docs.forEach(d => rows.push({ id: d.id, ...d.data() }));
+                if (snap.size < 500) break;
+                last = snap.docs[snap.docs.length - 1];
+            }
+            backup[col] = rows;
+        }
+        const blob = new Blob([JSON.stringify(backup, null, 2)], {type:'application/json'});
+        downloadBlob(blob, `backup-${String(settings.businessName || 'negocio').replace(/\s+/g,'-')}-${localDateStr(new Date())}.json`);
+        try { localStorage.setItem('gp_last_backup_' + (currentUser ? currentUser.uid : ''), new Date().toISOString()); } catch (e) {}
+        updateLastBackupLabel();
+        showToast(`Copia completa descargada (${(backup.sales || []).length} ventas)`, 'success');
+    } catch (err) {
+        console.error('Backup error:', err);
+        showToast('No se pudo crear la copia. Revisa la conexión e intenta de nuevo.', 'error');
+    } finally {
+        setButtonLoading(btn, false);
+    }
+}
+
+function updateLastBackupLabel() {
+    const el = document.getElementById('last-backup');
+    if (!el) return;
+    let v = null;
+    try { v = localStorage.getItem('gp_last_backup_' + (currentUser ? currentUser.uid : '')); } catch (e) {}
+    if (v) el.textContent = new Date(v).toLocaleString('es-CO', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 }
 
 function restoreBackup(e) {
@@ -2209,33 +2415,34 @@ function restoreBackup(e) {
             if (!data.products || !Array.isArray(data.products)) {
                 showToast('Archivo de backup inválido', 'error'); return;
             }
-            if (confirm(`Restaurar backup del ${new Date(data.date).toLocaleString('es-CO')}? Esto reemplazará todos tus datos actuales.`)) {
+            const counts = RESTORE_COLLECTIONS.filter(c => Array.isArray(data[c]) && data[c].length).map(c => `${data[c].length} ${c}`).join(', ');
+            if (confirm(`¿Restaurar la copia del ${new Date(data.date).toLocaleString('es-CO')}?\n\nSe escribirán: ${counts || 'sin datos'}.\nLos registros de la copia reemplazan a los que tengan el mismo código; lo que creaste después de la copia SE CONSERVA (no se borra nada).`)) {
                 showAppLoading(true);
-                // Limpiar datos actuales
-                await clearAllDataFromDB();
-
-                // Restaurar datos
-                products = data.products || [];
-                sales = data.sales || [];
-                history = data.history || [];
-                clients = data.clients || [];
-                suppliers = data.suppliers || [];
-                expenses = data.expenses || [];
-                if (data.settings) settings = { ...settings, ...data.settings };
-
-                // Guardar todo en Firestore
-                for (const p of products) { await saveProduct(p); }
-                for (const s of sales) { await saveSale(s); }
-                for (const h of history) { await saveHistoryItem(h); }
-                for (const c of clients) { await saveClient(c); }
-                for (const s of suppliers) { await saveSupplier(s); }
-                for (const ex of expenses) { await saveExpense(ex); }
-                await saveSettings();
-
-                renderAll(); renderHistory(); renderClients(); renderSuppliers(); renderExpenses();
-                addHistory('add', 'Datos restaurados desde backup');
-                showToast('Backup restaurado exitosamente', 'success');
-                showAppLoading(false);
+                try {
+                    // Antes se borraba TODO primero (incluidas ventas, mesas y pedidos) y luego se
+                    // escribía solo una parte. Ahora solo se escribe, por lotes.
+                    for (const col of RESTORE_COLLECTIONS) {
+                        const rows = Array.isArray(data[col]) ? data[col].filter(r => r && r.id) : [];
+                        for (let i = 0; i < rows.length; i += 400) {
+                            const batch = db.batch();
+                            rows.slice(i, i + 400).forEach(r => batch.set(userCollection(col).doc(String(r.id)), r));
+                            await batch.commit();
+                        }
+                    }
+                    if (data.settings) {
+                        const { plan, businessType, registeredAt, ...rest } = data.settings; // el plan y tipo los maneja el administrador
+                        settings = { ...settings, ...rest };
+                        await saveSettings();
+                    }
+                    addHistory('add', 'Datos restaurados desde copia de seguridad');
+                    showToast('Copia restaurada. Recargando…', 'success');
+                    setTimeout(() => window.location.reload(), 1200);
+                } catch (err) {
+                    console.error('Restore error:', err);
+                    showToast('La restauración no terminó (revisa la conexión). No se borró nada; puedes intentarlo de nuevo.', 'error');
+                } finally {
+                    showAppLoading(false);
+                }
             }
         } catch(err) {
             showToast('Error al leer el archivo', 'error');
@@ -2305,10 +2512,15 @@ function renderGoalProgress() {
     container.style.display = 'block';
     const thisMonth = localDateStr(new Date()).slice(0, 7);
 
-    // Cachear cálculo de ventas del mes (se invalida con cada venta nueva)
-    const monthSales = AppCache.getOrSet('sales_month_total', () => {
-        return sales.filter(s => localDateStr(s.date).startsWith(thisMonth)).reduce((sum, s) => sum + s.total, 0);
-    }, 30000);
+    const title = container.querySelector('h3');
+    if (title) {
+        const mes = new Date().toLocaleDateString('es-CO', { month: 'long' });
+        title.textContent = '🎯 Meta de Ventas de ' + mes.charAt(0).toUpperCase() + mes.slice(1);
+    }
+
+    // Ventas del mes: completas si ya se calcularon (refreshPeriodTotals), si no, las cargadas
+    const loadedMonth = activeSales().filter(s => localDateStr(s.date).startsWith(thisMonth)).reduce((sum, s) => sum + (Number(s.total) || 0), 0);
+    const monthSales = accurateMonthSales != null ? accurateMonthSales : loadedMonth;
 
     const pct = Math.min(100, (monthSales / goal) * 100);
 
@@ -2412,7 +2624,7 @@ function renderClients() {
 
     // Pre-calcular ventas por cliente en un solo pass
     const salesByClient = new Map();
-    sales.forEach(s => {
+    activeSales().forEach(s => {
         const clientName = (s.client || '').toLowerCase();
         if (!clientName) return;
         if (!salesByClient.has(clientName)) salesByClient.set(clientName, { count: 0, total: 0 });
@@ -2681,9 +2893,7 @@ function formatCurrency(amount) {
     return '$' + amount.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
 }
 function esc(text) {
-    const d = document.createElement('div');
-    d.textContent = text || '';
-    return d.innerHTML;
+    return String(text == null ? '' : text).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
 // ==========================================
@@ -2737,6 +2947,20 @@ function executeUndo() {
 // Renderizar gráficas al cargar si estamos en dashboard (con delay para no bloquear)
 setTimeout(() => { if (currentUser) { requestAnimationFrame(() => { renderCharts(); renderHistory(); }); } }, 2000);
 
+function showUpdateBanner() {
+    if (document.getElementById('gp-update-banner')) return;
+    const b = document.createElement('div');
+    b.id = 'gp-update-banner';
+    b.style.cssText = 'position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:100001;background:#1e293b;color:#fff;border-radius:12px;padding:10px 12px 10px 16px;display:flex;gap:12px;align-items:center;box-shadow:0 10px 30px rgba(0,0,0,.3);font-size:.9rem;max-width:calc(100% - 24px);';
+    b.innerHTML = '<span>🔄 Hay una versión nueva de GestiónPro.</span>';
+    const btn = document.createElement('button');
+    btn.textContent = 'Actualizar';
+    btn.style.cssText = 'background:#22c55e;color:#fff;border:none;border-radius:8px;padding:8px 12px;font-weight:700;cursor:pointer;';
+    btn.onclick = () => window.location.reload();
+    b.appendChild(btn);
+    document.body.appendChild(b);
+}
+
 // ==========================================
 // AUTO-ACTUALIZACIÓN DEL SERVICE WORKER
 // ==========================================
@@ -2747,9 +2971,7 @@ if ('serviceWorker' in navigator) {
             const newWorker = reg.installing;
             newWorker.addEventListener('statechange', () => {
                 if (newWorker.state === 'activated') {
-                    // Nuevo SW activo - mostrar toast para recargar
-                    showToast('🔄 Nueva versión disponible. Recargando...', 'info');
-                    setTimeout(() => window.location.reload(), 1500);
+                    showUpdateBanner();
                 }
             });
         });
@@ -3178,6 +3400,10 @@ function renderRecipeIngredients() {
         calcRecipeCost();
         document.getElementById('btn-recipe-submit').textContent = 'Actualizar Receta';
         document.getElementById('btn-cancel-recipe').style.display = 'inline-block';
+    } else if (editingRecipeId) {
+        // Antes quedaba el id de la receta anterior y se guardaba encima de ella
+        editingRecipeId = null;
+        document.getElementById('btn-recipe-submit').textContent = 'Guardar Receta';
     }
 }
 
@@ -3310,6 +3536,7 @@ function cancelMesaEdit() {
 function deleteMesa(id) {
     const m = mesasList.find(x => x.id === id);
     if (!m) return;
+    if (!confirm(`¿Eliminar la mesa "${m.name}"?`)) return;
     mesasList = mesasList.filter(x => x.id !== id);
     userCollection('mesas').doc(id).delete();
     renderMesasAdmin();
@@ -3665,19 +3892,20 @@ function printQR() {
 // PEDIDOS PENDIENTES (Dashboard + Tiempo Real)
 // ==========================================
 function initPendingOrders() {
-    let prevCount = 0;
-    userCollection('orders').onSnapshot((snapshot) => {
+    let prevCount = 0, first = true;
+    userCollection('orders').where('status', 'in', ['active', 'preparing', 'ready']).onSnapshot((snapshot) => {
         const pendingOrders = snapshot.docs
             .map(doc => ({ id: doc.id, ...doc.data() }))
             .filter(o => o.status === 'active' || o.status === 'preparing' || o.status === 'ready');
-        
-        // Sonido si hay pedido nuevo
-        if (pendingOrders.length > prevCount && prevCount > 0) {
+
+        // Sonido si hay pedido nuevo (también el primero del día)
+        if (!first && pendingOrders.length > prevCount) {
             playOrderNotification();
         }
+        first = false;
         prevCount = pendingOrders.length;
         renderPendingOrders(pendingOrders);
-    });
+    }, err => console.warn('Pedidos pendientes: sin conexión', err));
 }
 
 function playOrderNotification() {
@@ -3758,9 +3986,10 @@ function fillCustomizationForm() {
     if (el('setting-bg-style')) el('setting-bg-style').value = customization.bgStyle || 'light';
 
     // Logo preview
-    if (customization.logo) {
+    if (customization.logo && document.getElementById('logo-preview')) {
         document.getElementById('logo-preview').style.display = 'block';
-        document.getElementById('logo-preview-img').src = customization.logo;
+        const img = document.getElementById('logo-preview-img');
+        if (img) img.src = customization.logo;
     }
 
     // Logo preview on change
@@ -3869,10 +4098,14 @@ async function voidSale(saleId) {
     const sale = sales.find(s => s.id === saleId);
     if (!sale) return;
     if (sale.voided) { showToast('Esta venta ya fue anulada', 'info'); return; }
+    const reason = prompt(`¿Anular la venta de ${sale.quantity}x ${sale.productName} (${formatCurrency(sale.total)})?\nSe devuelve el stock y deja de contar en los totales.\n\nMotivo (opcional):`, '');
+    if (reason === null) return; // canceló
 
     // Marcar como anulada
     sale.voided = true;
     sale.voidedAt = new Date().toISOString();
+    sale.voidedBy = sessionStorage.getItem('activeEmployee') || 'Dueño';
+    if (reason.trim()) sale.voidReason = reason.trim();
     await saveSale(sale);
 
     // Devolver stock al producto
@@ -3950,6 +4183,7 @@ function handleEmployeeSubmit(e) {
 function deleteEmployee(id) {
     const emp = employees.find(e => e.id === id);
     if (!emp) return;
+    if (!confirm(`¿Eliminar a ${emp.name}? Ya no podrá entrar con su PIN.`)) return;
     employees = employees.filter(e => e.id !== id);
     userCollection('employees').doc(id).delete();
     renderEmployees();
@@ -4072,22 +4306,22 @@ const PLANS = {
     trial: {
         name: 'Prueba Gratis',
         days: 3,
-        features: ['inventory', 'sales', 'pos', 'cashclose', 'clients', 'suppliers', 'expenses', 'insumos', 'recipes', 'calculator', 'reports', 'alerts', 'history', 'settings', 'mesas', 'dashboard']
+        features: ['inventory', 'sales', 'pos', 'cashclose', 'clients', 'suppliers', 'expenses', 'insumos', 'recipes', 'calculator', 'reports', 'alerts', 'history', 'settings', 'mesas', 'dashboard', 'debts', 'appointments', 'delivery']
     },
     basic: {
         name: 'Básico',
         price: 25000,
-        features: ['inventory', 'sales', 'pos', 'cashclose', 'clients', 'suppliers', 'expenses', 'calculator', 'reports', 'alerts', 'history', 'settings', 'dashboard']
+        features: ['inventory', 'sales', 'pos', 'cashclose', 'clients', 'suppliers', 'expenses', 'calculator', 'reports', 'alerts', 'history', 'settings', 'dashboard', 'debts', 'appointments']
     },
     restaurant: {
         name: 'Restaurante',
         price: 45000,
-        features: ['inventory', 'sales', 'pos', 'cashclose', 'clients', 'suppliers', 'expenses', 'insumos', 'recipes', 'calculator', 'reports', 'alerts', 'history', 'settings', 'mesas', 'dashboard']
+        features: ['inventory', 'sales', 'pos', 'cashclose', 'clients', 'suppliers', 'expenses', 'insumos', 'recipes', 'calculator', 'reports', 'alerts', 'history', 'settings', 'mesas', 'dashboard', 'debts', 'appointments', 'delivery']
     },
     premium: {
         name: 'Premium',
         price: 65000,
-        features: ['inventory', 'sales', 'pos', 'cashclose', 'clients', 'suppliers', 'expenses', 'insumos', 'recipes', 'calculator', 'reports', 'alerts', 'history', 'settings', 'mesas', 'dashboard']
+        features: ['inventory', 'sales', 'pos', 'cashclose', 'clients', 'suppliers', 'expenses', 'insumos', 'recipes', 'calculator', 'reports', 'alerts', 'history', 'settings', 'mesas', 'dashboard', 'debts', 'appointments', 'delivery']
     }
 };
 
@@ -4518,13 +4752,22 @@ async function loadFullDemo() {
 // ABRIR PANTALLAS EXTERNAS CON ROL
 // ==========================================
 function openCocina() {
-    sessionStorage.setItem('activeRole', 'owner');
+    if (!sessionStorage.getItem('activeRole')) sessionStorage.setItem('activeRole', 'owner');
     window.open('cocina.html', '_blank');
 }
 
 function openMesero() {
-    sessionStorage.setItem('activeRole', 'owner');
+    if (!sessionStorage.getItem('activeRole')) sessionStorage.setItem('activeRole', 'owner');
     window.open('mesero.html', '_blank');
+}
+
+// Reimprimir el último ticket (venta normal o del POS)
+function reprintLastTicket() {
+    const pos = (typeof lastPOSReceipt !== 'undefined') ? lastPOSReceipt : null;
+    const useSale = lastSale && (!pos || new Date(lastSale.date) >= new Date(pos.date));
+    if (useSale && typeof printSaleTicket === 'function') { printSaleTicket(lastSale); return; }
+    if (pos && typeof printTableBillTicket === 'function') { printTableBillTicket(pos.title, pos.items, pos.total, pos.method, pos.received, pos.change); return; }
+    showToast('Todavía no hay ventas en esta sesión para reimprimir', 'info');
 }
 
 function openTurno() {
