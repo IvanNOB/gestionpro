@@ -27,3 +27,10 @@ test('existing page loads shared new dashboard without activation link',()=>{
 });
 
 test('a stale historic close without an opening does not accumulate months of sales',()=>{const p=compat.activePeriod({id:'old',closedAt:'2026-09-01T04:02:01.856Z'},null,{date:'2026-09-02T10:00:00Z'},'2026-12-05T23:00:00Z');assert.equal(p.start,'2026-12-05T05:00:00.000Z');assert.equal(p.unanchored,true);assert.equal(p.inclusive,true);});
+
+test('period ids stay under the Firestore id limit after hundreds of closes',()=>{
+ let id='initial';const seen=new Set();
+ for(let i=0;i<400;i++){const p=compat.activePeriod({id,closedAt:'2026-12-05T22:00:00.000Z'},null,null,'2026-12-06T06:00:00.000Z');assert.ok(Buffer.byteLength(p.id)<=1007,'id too long at close '+i);assert.ok(!seen.has(p.id),'repeated id at close '+i);seen.add(p.id);id=p.id;}
+ const short=compat.activePeriod({id:'compat_compat_initial',closedAt:'2026-12-05T22:00:00.000Z'},null,null,'2026-12-06T06:00:00.000Z');
+ assert.equal(short.id,'compat_compat_compat_initial');
+});

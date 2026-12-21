@@ -9,13 +9,18 @@ const rows=s=>s.docs.map(d=>({...d.data(),id:d.id}));
 const opts={source:'server'};
 const numeric=v=>Number.isFinite(Number(v))?Number(v):0;
 const state=()=>userCollection('cashState').doc('current');
+// Each close is saved under its period id and the next period is 'compat_'+thatId, so ids grow 7 chars per
+// close. Firestore rejects ids over 1,500 bytes (~200 closes). Past 1,000 chars switch to a short,
+// deterministic id; shorter ids keep the original scheme so open periods keep matching.
+const fnv=s=>{let h=0x811c9dc5;for(let i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,0x01000193)>>>0;}return h.toString(16).padStart(8,'0');};
+const periodIdFrom=base=>{const id='compat_'+base;return id.length>1000?'compat_h'+fnv(base)+'_'+base.length:id;};
 const activePeriod=(close,opening,first,now)=>{
  const after=valid(close?.periodEnd)?close.periodEnd:valid(close?.closedAt)?close.closedAt:null;
  const explicit=valid(opening?.time)&&(!after||opening.time>after)?opening:null;
  const midnight=dateStart(C.businessDate(now));
  const start=explicit?(after||explicit.time):(after&&after>=midnight?after:midnight);
  const unanchored=!explicit&&(!after||after<midnight);
- return {id:'compat_'+(close?.id||'initial'),start,after,explicit,unanchored,inclusive:unanchored};
+ return {id:periodIdFrom(close?.id||'initial'),start,after,explicit,unanchored,inclusive:unanchored};
 };
 function summarize(sales,expenses,movements,start,end){
  const totals=C.empty(),warnings=[];
@@ -105,6 +110,6 @@ function createAdapter(){
  async function resume(id,reason){if(C.role()!=='owner')throw Error('Solo el dueño puede solicitar reconteo');if(!String(reason||'').trim())throw Error('Indica el motivo del reconteo');await db.runTransaction(async tx=>{const ss=await tx.get(state()),p=ss.data()||{},c=p.compatCash||{};if(p.mode==='v2'||c.periodId!==id||!c.review)throw Error('No hay conteo pendiente');tx.set(state(),{...p,compatCash:{...c,review:null,revision:numeric(c.revision)+1,recountReason:String(reason)}});});}
  return {...C,compatibility:true,current,open,expected,movement,submitCount,finalize,resume,legacyStatus:async()=>({required:false}),listMovements:async()=>detail?.movements||[]};
 }
-root.CashCompat={activePeriod,summarize,createAdapter};
+root.CashCompat={activePeriod,summarize,createAdapter,periodIdFrom};
 if(typeof module!=='undefined'&&module.exports)module.exports=root.CashCompat;else root.CashCore=createAdapter();
 })(typeof globalThis!=='undefined'?globalThis:this);
