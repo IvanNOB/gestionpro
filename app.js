@@ -1489,28 +1489,59 @@ let accurateMonthSales = null;
 let periodTotalsRunning = false;
 async function refreshPeriodTotals() {
     if (!window.GP || !GP.data || periodTotalsRunning) return;
-    if (GP.data.loadedInfo().full) { accurateMonthSales = null; return; }
+    if (GP.data.loadedInfo().full) { accurateMonthSales = null; setMonthPartial(false); return; }
     periodTotalsRunning = true;
     try {
         const now = new Date();
         const d = GP.data.periodBounds('today', now), m = GP.data.periodBounds('month', now);
-        const [dayList, monthList] = await Promise.all([GP.data.rangeSales(d.start, d.end), GP.data.rangeSales(m.start, m.end)]);
-        const t = GP.data.summarize(dayList), mo = GP.data.summarize(monthList);
         const today = localDateStr(now);
-        accurateMonthSales = mo.total;
+        // Hoy: se completa siempre (son pocas ventas). El mes completo NO se lee solo: cuesta muchas
+        // lecturas de Firebase (plan gratis compartido); se usa si ya está en caché o si el usuario lo pide.
+        const dayList = await GP.data.rangeSales(d.start, d.end);
+        const t = GP.data.summarize(dayList);
         setText('dash-sales-today', formatCurrency(t.total));
-        setText('dash-sales-month', formatCurrency(mo.total));
         const netToday = t.profit - expenseTotalFor(today);
         setText('dash-net-profit', formatCurrency(netToday));
-        setText('dash-net-profit-sub', 'Mes: ' + formatCurrency(mo.profit - expenseTotalFor(today.slice(0, 7))) + ' (ventas − costos − gastos)');
         const netEl = document.getElementById('dash-net-profit');
         if (netEl) netEl.style.color = netToday >= 0 ? 'var(--success)' : 'var(--danger)';
+        const monthList = GP.data.peekRange(m.start, m.end);
+        if (monthList) {
+            const mo = GP.data.summarize(monthList);
+            accurateMonthSales = mo.total;
+            setText('dash-sales-month', formatCurrency(mo.total));
+            setText('dash-net-profit-sub', 'Mes: ' + formatCurrency(mo.profit - expenseTotalFor(today.slice(0, 7))) + ' (ventas − costos − gastos)');
+            setMonthPartial(false);
+        } else {
+            accurateMonthSales = null;
+            setMonthPartial(true);
+        }
         renderGoalProgress();
     } catch (e) {
         console.warn('No se pudieron completar los totales del periodo:', e);
     } finally {
         periodTotalsRunning = false;
     }
+}
+
+// "Ventas mes" con muchas ventas: avisar que es parcial y ofrecer el total exacto
+function setMonthPartial(partial) {
+    const el = document.getElementById('dash-sales-month');
+    const sub = el && el.nextElementSibling;
+    if (!sub) return;
+    if (partial) sub.innerHTML = '<a href="#" onclick="loadFullMonthTotals(event)" title="Con muchas ventas la app carga solo las más recientes" style="color:var(--primary);font-weight:600;">Parcial · ver mes completo</a>';
+    else sub.textContent = 'Facturado';
+}
+
+async function loadFullMonthTotals(e) {
+    if (e) e.preventDefault();
+    if (!window.GP || !GP.data) return;
+    const m = GP.data.periodBounds('month');
+    const sub = document.getElementById('dash-sales-month')?.nextElementSibling;
+    if (sub) sub.textContent = 'Calculando…';
+    try { await GP.data.rangeSales(m.start, m.end); }
+    catch (err) { showToast('No se pudo cargar el mes completo. Revisa la conexión.', 'error'); setMonthPartial(true); return; }
+    await refreshPeriodTotals();
+    if (typeof renderMonthComparison === 'function') renderMonthComparison();
 }
 
 function setText(id, value) {
@@ -1990,21 +2021,25 @@ function renderAlerts() {
 let reportPeriod = 'month';
 let reportRenderSeq = 0;
 let lastReportData = null;
-function renderReports() {
+function renderReports(fetchFull) {
     ensureReportPeriodBar();
     const seq = ++reportRenderSeq;
     if (!window.GP || !GP.data) { renderReportTables(activeSales()); return; }
     const b = GP.data.periodBounds(reportPeriod) || GP.data.periodBounds('month');
+    const known = GP.data.peekRange(b.start, b.end);
+    if (known) { renderReportTables(activeSales(known), b, false); return; }
+    // Con muchas ventas no todo está en memoria: mostrar lo cargado y traer el periodo completo
+    // solo cuando el usuario elige el periodo (cada lectura cuenta en el plan gratis de Firebase).
     const quick = activeSales().filter(s => s.date >= b.start && s.date < b.end);
-    renderReportTables(quick, b, !GP.data.loadedInfo().full);
-    if (GP.data.loadedInfo().full) return;
+    renderReportTables(quick, b, fetchFull ? 'loading' : 'partial');
+    if (!fetchFull) return;
     GP.data.rangeSales(b.start, b.end).then(list => {
         if (seq !== reportRenderSeq) return;
         renderReportTables(activeSales(list), b, false);
     }).catch(err => {
         console.warn('Reportes: no se pudo completar el periodo', err);
         const note = document.getElementById('report-note');
-        if (note) note.textContent = '⚠️ No se pudieron cargar todas las ventas del periodo (revisa la conexión). Se muestran las disponibles.';
+        if (note) note.innerHTML = '⚠️ No se pudieron cargar todas las ventas del periodo (revisa la conexión). Se muestran las recientes. <button type="button" class="btn btn-sm btn-outline" onclick="renderReports(true)">Reintentar</button>';
     });
 }
 
@@ -2022,7 +2057,7 @@ function ensureReportPeriodBar() {
         if (b.dataset.p === 'wa') { GP.whatsappDaySummary(); return; }
         reportPeriod = b.dataset.p;
         wrap.querySelectorAll('#report-period-bar button[data-p]').forEach(x => x.classList.toggle('gp-on', x.dataset.p === reportPeriod));
-        renderReports();
+        renderReports(true); // el usuario eligió el periodo: traerlo completo
     });
 }
 
@@ -2048,7 +2083,9 @@ function renderReportSummary(list, bounds, loading) {
         + (peak ? card('Hora más fuerte', `${String(peak[0]).padStart(2, '0')}:00 – ${String((+peak[0] + 1) % 24).padStart(2, '0')}:00`) : '')
         + (r.voided ? card('Anuladas (no cuentan)', r.voided) : '');
     const note = document.getElementById('report-note');
-    if (note) note.textContent = loading ? '⏳ Completando las ventas del periodo…' : (bounds ? `Periodo: ${bounds.label}. Incluye todas las ventas del periodo; las anuladas no cuentan.` : '');
+    if (!note) return;
+    if (loading === 'partial') note.innerHTML = `Periodo: ${bounds.label}. Se muestran las ventas recientes cargadas. <button type="button" class="btn btn-sm btn-outline" onclick="renderReports(true)">📥 Cargar todas las ventas del periodo</button>`;
+    else note.textContent = loading ? '⏳ Completando las ventas del periodo…' : (bounds ? `Periodo: ${bounds.label}. Incluye todas las ventas del periodo; las anuladas no cuentan.` : '');
 }
 
 function renderTopProductsReport(list = activeSales()) {
@@ -2219,8 +2256,8 @@ async function exportSalesCSV() {
             const f0 = from ? new Date(from + 'T00:00:00') : new Date(new Date().getFullYear(), new Date().getMonth(), 1);
             const t0 = to ? new Date(to + 'T00:00:00') : new Date();
             b = { start: GP.data.dayStart(f0), end: GP.data.dayStart(new Date(t0.getFullYear(), t0.getMonth(), t0.getDate() + 1)) };
-        } else b = GP.data.periodBounds('month');
-        try {
+        } else b = null; // sin filtro: las ventas recientes ya cargadas (sin lecturas extra)
+        if (b) try {
             showToast('Preparando el archivo…', 'info');
             list = await GP.data.rangeSales(b.start, b.end);
             name = `ventas-${localDateStr(b.start)}-a-${localDateStr(new Date(new Date(b.end).getTime() - 1))}.csv`;
@@ -2358,7 +2395,9 @@ function initBackup() {
     document.getElementById('file-restore').addEventListener('change', restoreBackup);
 }
 
-const BACKUP_COLLECTIONS = ['products', 'sales', 'history', 'clients', 'suppliers', 'expenses', 'insumos', 'recipes', 'mesas', 'employees', 'debts', 'appointments', 'deliveryOrders', 'cashCloses', 'cashOpenings', 'cashMovements'];
+const BACKUP_COLLECTIONS = ['products', 'sales', 'history', 'clients', 'suppliers', 'expenses', 'insumos', 'recipes', 'mesas', 'employees', 'debts', 'appointments', 'deliveryOrders', 'cashCloses', 'cashOpenings'];
+// Colecciones que crecen con cada venta: solo los registros más recientes (para no gastar miles de lecturas)
+const BACKUP_CAPS = { history: 500, deliveryOrders: 1000, cashOpenings: 1000 };
 // Al restaurar solo se escriben estas (nunca el estado interno de la caja ni empleados/PIN)
 const RESTORE_COLLECTIONS = ['products', 'sales', 'history', 'clients', 'suppliers', 'expenses', 'insumos', 'recipes', 'mesas', 'debts', 'appointments'];
 
@@ -2367,6 +2406,7 @@ const RESTORE_COLLECTIONS = ['products', 'sales', 'history', 'clients', 'supplie
 async function createBackup() {
     const btn = document.getElementById('btn-backup');
     if (btn && btn.disabled) return;
+    if (salesLoadInfo && !salesLoadInfo.full && !confirm('La copia completa descarga TODAS tus ventas. Con muchas ventas puede tardar unos minutos y gastar datos. ¿Continuar?')) return;
     setButtonLoading(btn, true);
     try {
         const backup = { version: '6.0-firebase', date: new Date().toISOString(), businessName: settings.businessName, settings };
@@ -2374,8 +2414,10 @@ async function createBackup() {
             if (btn) btn.textContent = `⏳ ${col}...`;
             const rows = [];
             let last = null;
-            for (let page = 0; page < 200; page++) {
-                let q = userCollection(col).orderBy(firebase.firestore.FieldPath.documentId()).limit(500);
+            const cap = BACKUP_CAPS[col] || Infinity;
+            for (let page = 0; page < 200 && rows.length < cap; page++) {
+                // Las acotadas, de la más reciente a la más antigua (los ids llevan la fecha)
+                let q = userCollection(col).orderBy(firebase.firestore.FieldPath.documentId(), cap < Infinity ? 'desc' : 'asc').limit(500);
                 if (last) q = q.startAfter(last);
                 const snap = await q.get();
                 snap.docs.forEach(d => rows.push({ id: d.id, ...d.data() }));
@@ -2538,6 +2580,9 @@ function renderGoalProgress() {
         msg.textContent = pct >= 100
             ? '🎉 ¡Felicidades! Alcanzaste tu meta del mes.'
             : `Te faltan ${formatCurrency(falta)} para tu meta.`;
+        if (accurateMonthSales == null && window.GP && GP.data && !GP.data.loadedInfo().full) {
+            msg.textContent += ' (calculado con las ventas recientes; toca "ver mes completo" en Ventas mes)';
+        }
     }
 }
 

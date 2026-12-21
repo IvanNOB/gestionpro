@@ -140,17 +140,27 @@ function isStaleOrder(createdAt) {
 // BADGE EN VIVO DEL BOTÓN COCINA (pedidos activos/en preparación)
 // ==========================================
 const OPEN_ORDER_STATUSES = ['active', 'preparing', 'ready', 'delivered'];
+let ordersUnsub = null;
+let ordersListenDay = '';
 
-// Pedidos abiertos EN VIVO: antes cada equipo leía los pedidos solo al abrir la app, y la caja
+// Inicio del día de operación actual (5:00 a. m. hora local), en ISO
+function businessDayStartISO(now = new Date()) {
+    const d = new Date(now.getTime() - BUSINESS_DAY_CUTOFF_HOURS * 3600000);
+    return new Date(d.getFullYear(), d.getMonth(), d.getDate(), BUSINESS_DAY_CUTOFF_HOURS, 0, 0).toISOString();
+}
+
+// Pedidos del día EN VIVO: antes cada equipo leía los pedidos solo al abrir la app, y la caja
 // podía cobrar una mesa sin la tanda que el mesero envió después (esos productos no se cobraban).
+// Se escuchan los del día de operación (abiertos y cobrados) para distinguir "cobrado en otro
+// equipo" (se quita de la cuenta) de "borrado" (se conserva para poder cobrarlo).
 function listenKitchenBadge() {
-    userCollection('orders').where('status', 'in', OPEN_ORDER_STATUSES).onSnapshot((snapshot) => {
-        const hoy = businessDay(new Date());
+    if (ordersUnsub) { ordersUnsub(); ordersUnsub = null; }
+    ordersListenDay = businessDay(new Date());
+    ordersUnsub = userCollection('orders').where('createdAt', '>=', businessDayStartISO()).onSnapshot((snapshot) => {
+        if (businessDay(new Date()) !== ordersListenDay) { listenKitchenBadge(); return; } // cambió el día
         const pendingCount = snapshot.docs.filter(doc => {
             const d = doc.data();
-            const day = businessDay(d.createdAt);
-            const isToday = !day || day >= hoy;
-            return isToday && (d.status === 'active' || d.status === 'preparing');
+            return d.status === 'active' || d.status === 'preparing';
         }).length;
         const badge = document.getElementById('cocina-badge');
         if (badge) {
@@ -163,28 +173,36 @@ function listenKitchenBadge() {
 
 function syncOpenOrders(docs) {
     if (typeof mesaPaymentBusy !== 'undefined' && mesaPaymentBusy) return; // no cambiar la mesa mientras se cobra
+    const completed = new Set();
     const byMesa = {};
     docs.forEach(doc => {
         const d = doc.data();
-        if (!d.mesaId || !d.status || d.status === 'completed') return;
-        if (d.createdAt && isStaleOrder(d.createdAt)) return;
+        if (!d.mesaId || !d.status) return;
+        if (d.status === 'completed') { completed.add(doc.id); return; }
+        if (!OPEN_ORDER_STATUSES.includes(d.status)) return;
         (byMesa[d.mesaId] = byMesa[d.mesaId] || []).push({
             docId: doc.id, tandaNumber: d.tandaNumber || 1, items: d.items || [],
             status: d.status, createdAt: d.createdAt, unlocked: false
         });
     });
     let changed = false;
+    const sig = list => JSON.stringify(list.map(t => [t.docId, t.status, t.unlocked, (t.items || []).map(i => [i.productId, i.qty, i.price])]));
     new Set([...Object.keys(orders), ...Object.keys(byMesa)]).forEach(mid => {
         const o = orders[mid] || { pending: [], tandas: [] };
-        const prev = new Map((o.tandas || []).map(t => [t.docId, t]));
-        // Lo que se está editando con autorización del dueño se conserva tal cual
-        const next = (byMesa[mid] || []).map(t => { const p = prev.get(t.docId); return p && p.unlocked ? p : t; });
-        // (Las tandas enviadas sin internet ya vienen en el snapshot: Firestore incluye las escrituras locales)
+        const incoming = byMesa[mid] || [];
+        const next = [];
+        const seen = new Set();
+        (o.tandas || []).forEach(t => {
+            if (seen.has(t.docId)) return;        // nunca la misma tanda dos veces
+            seen.add(t.docId);
+            if (completed.has(t.docId)) return;   // cobrada en otro equipo
+            const inc = incoming.find(x => x.docId === t.docId);
+            // Lo que se edita con autorización del dueño se conserva; si desapareció sin cobrarse, también
+            next.push(inc && !t.unlocked ? inc : t);
+        });
+        incoming.forEach(t => { if (!seen.has(t.docId)) { seen.add(t.docId); next.push(t); } });
         next.sort((a, b) => a.tandaNumber - b.tandaNumber);
-        const sig = list => JSON.stringify(list.map(t => [t.docId, t.status, t.unlocked, (t.items || []).map(i => [i.productId, i.qty, i.price])]));
-        const before = sig(o.tandas || []);
-        const after = sig(next);
-        if (before !== after) changed = true;
+        if (sig(o.tandas || []) !== sig(next)) changed = true;
         o.tandas = next;
         if (!o.tandas.length && !(o.pending || []).length) { if (orders[mid]) { delete orders[mid]; changed = true; } }
         else orders[mid] = o;
@@ -267,7 +285,12 @@ function getMesaAllItems(mesaId) {
     const o = orders[mesaId];
     if (!o) return [];
     const all = [...o.pending];
-    o.tandas.forEach(t => { if (t.status !== 'completed') all.push(...t.items); });
+    const seen = new Set();
+    o.tandas.forEach(t => {
+        if (t.status === 'completed' || seen.has(t.docId)) return; // cada tanda una sola vez
+        seen.add(t.docId);
+        all.push(...t.items);
+    });
     return all;
 }
 
@@ -849,7 +872,7 @@ async function sendOrder() {
         ]);
         if (sent === 'timeout') showToast('📡 Conexión lenta: la tanda se guardó y llegará a cocina al reconectar', 'warning');
 
-        o.tandas.push({ docId, tandaNumber, items, status: 'active', createdAt: orderDoc.createdAt, unlocked: false });
+        if (!o.tandas.some(t => t.docId === docId)) o.tandas.push({ docId, tandaNumber, items, status: 'active', createdAt: orderDoc.createdAt, unlocked: false });
 
         printKitchenTicket(mesaName + ' · Tanda #' + String(tandaNumber).padStart(3, '0'), items);
         logLastAction(`Tanda #${tandaNumber} enviada a cocina por ${sessionStorage.getItem('activeEmployee') || '—'}`);

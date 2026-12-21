@@ -543,22 +543,33 @@ function getMonthComparison(thisList, lastList) {
 }
 
 let monthComparisonRunning = false;
+async function loadFullMonthComparison(e) {
+    if (e) e.preventDefault();
+    if (!window.GP || !GP.data || monthComparisonRunning) return;
+    monthComparisonRunning = true;
+    try {
+        const tm = GP.data.periodBounds('month'), lm = GP.data.periodBounds('lastmonth');
+        const r = await Promise.all([GP.data.rangeSales(tm.start, tm.end), GP.data.rangeSales(lm.start, lm.end)]);
+        renderMonthComparison(r);
+        if (typeof refreshPeriodTotals === 'function') refreshPeriodTotals();
+    } catch (err) { showToast('No se pudo cargar la comparación completa. Revisa la conexión.', 'error'); }
+    finally { monthComparisonRunning = false; }
+}
 function renderMonthComparison(lists) {
     const container = document.getElementById('month-comparison');
     if (!container) return;
-    const data = lists ? getMonthComparison(lists[0], lists[1]) : getMonthComparison();
-    // Con muchas ventas, la app solo tiene las 200 más recientes: completar ambos meses (con caché)
-    if (!lists && window.GP && GP.data && !GP.data.loadedInfo().full && !monthComparisonRunning) {
-        monthComparisonRunning = true;
+    // Con muchas ventas la app solo tiene las más recientes: usar los meses completos si ya están en
+    // caché; si no, mostrar lo cargado y ofrecer la comparación completa (no leer miles de ventas solo).
+    let partial = false;
+    if (!lists && window.GP && GP.data && !GP.data.loadedInfo().full) {
         const tm = GP.data.periodBounds('month'), lm = GP.data.periodBounds('lastmonth');
-        Promise.all([GP.data.rangeSales(tm.start, tm.end), GP.data.rangeSales(lm.start, lm.end)])
-            .then(r => renderMonthComparison(r))
-            .catch(e => console.warn('Comparativa: no se pudo completar', e))
-            .finally(() => { monthComparisonRunning = false; });
+        const a = GP.data.peekRange(tm.start, tm.end), b = GP.data.peekRange(lm.start, lm.end);
+        if (a && b) lists = [a, b]; else partial = true;
     }
+    const data = lists ? getMonthComparison(lists[0], lists[1]) : getMonthComparison();
     const arrow = (val) => val > 0 ? '📈' : val < 0 ? '📉' : '➡️';
     const color = (val) => val > 0 ? 'color:#10b981' : val < 0 ? 'color:#ef4444' : '';
-    container.innerHTML = `
+    container.innerHTML = (partial ? `<div style="font-size:0.78rem;color:var(--text-light);margin-bottom:8px;">Calculado con las ventas recientes. <a href="#" onclick="loadFullMonthComparison(event)" style="color:var(--primary);font-weight:600;">Ver comparación completa</a></div>` : '') + `
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
             <div style="background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:14px;text-align:center;">
                 <div style="font-size:0.8rem;color:var(--text-light);">Ventas este mes</div>

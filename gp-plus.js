@@ -218,10 +218,46 @@
     let q = col('sales').where('date', '>=', start);
     q = exclusiveEnd ? q.where('date', '<', endInclusive) : q.where('date', '<=', endInclusive);
     const snap = await q.get();
+    // Sin internet Firestore devuelve lo que tenga guardado en el equipo: eso NO es el periodo completo
+    if (snap.metadata && snap.metadata.fromCache) { const e = new Error('Sin conexión: no se pudo leer el periodo completo'); e.code = 'offline'; throw e; }
     return snap.docs.map(d => slim({ id: d.id, ...d.data() }));
   }
 
+  const TTL = 24 * 3600e3;
+  // Caché: solo hasta 6 periodos por negocio y nada de más de 2 días (localStorage tiene ~5 MB)
+  function pruneOld() {
+    try {
+      const pre = 'gp:sales:' + uidOf() + ':';
+      const keys = Object.keys(localStorage).filter(k => k.startsWith('gp:sales:'));
+      const info = keys.map(k => { let at = 0; try { at = (JSON.parse(localStorage.getItem(k)) || {}).at || 0; } catch (e) {} return { k, at, mine: k.startsWith(pre) }; });
+      info.filter(x => !x.mine || Date.now() - x.at > 2 * TTL).forEach(x => localStorage.removeItem(x.k));
+      info.filter(x => x.mine && Date.now() - x.at <= 2 * TTL).sort((x, y) => y.at - x.at).slice(6).forEach(x => localStorage.removeItem(x.k));
+    } catch (e) {}
+  }
+
+  function rangeKey(start, end) { return `gp:sales:${uidOf()}:${start}:${end}`; }
+
+  // Lo que ya se sabe del periodo SIN leer de Firebase (memoria o caché). null si no hay.
+  function peekRange(start, end) {
+    const { list, full, oldest } = loadedInfo();
+    const inRange = s => s && typeof s.date === 'string' && s.date >= start && s.date < end;
+    const loadedPart = list.filter(inRange);
+    if (full || (oldest && oldest <= start)) return loadedPart;
+    const upper = oldest && oldest < end ? oldest : end;
+    const key = rangeKey(start, end);
+    let older = null;
+    const m = memo.get(key);
+    if (m && m.upTo === upper) older = m.docs;
+    if (!older) { const c = lsGet(key); if (c && c.upTo === upper && Date.now() - c.at < TTL && Array.isArray(c.docs)) older = c.docs; }
+    if (!older) return null;
+    const byId = new Map();
+    older.forEach(x => { if (inRange(x)) byId.set(x.id, x); });
+    loadedPart.forEach(x => byId.set(x.id, x));
+    return [...byId.values()];
+  }
+
   // Ventas del periodo [start, end) completas, combinando memoria + consulta + caché.
+  // Lee de Firebase solo lo que falta (y lo guarda 24 h en este equipo).
   async function rangeSales(start, end, opts = {}) {
     const { list, full, oldest } = loadedInfo();
     const inRange = s => s && typeof s.date === 'string' && s.date >= start && s.date < end;
@@ -231,31 +267,30 @@
     // Parte antigua del periodo que no está en memoria: [start, min(end, oldest)]
     const upper = oldest && oldest < end ? oldest : end;
     const exclusive = upper === end;
-    const uid = uidOf();
-    const isPast = end <= dayStart(new Date());
-    const key = `gp:sales:${uid}:${start}:${end}`;
+    const key = rangeKey(start, end);
     let older = null;
 
     const m = memo.get(key);
-    if (m && !opts.force && m.upTo === upper && Date.now() - m.at < 10 * 60e3) older = m.docs;
+    if (m && !opts.force && m.upTo === upper) older = m.docs;
 
     if (!older) {
       const cached = opts.force ? null : lsGet(key);
-      const ttl = isPast ? 24 * 3600e3 : 6 * 3600e3;
-      if (cached && Date.now() - cached.at < ttl && Array.isArray(cached.docs)) {
-        if (cached.upTo === upper) older = cached.docs;
-        else if (!exclusive && !cached.exclusive && cached.upTo < upper) {
-          // Solo leer lo nuevo entre la última vez y ahora
-          const gap = await queryRange(cached.upTo, upper, false);
-          const byId = new Map(cached.docs.map(d => [d.id, d]));
-          gap.forEach(d => byId.set(d.id, d));
-          older = [...byId.values()];
-        }
+      const fresh = cached && Array.isArray(cached.docs) && Date.now() - cached.at < TTL;
+      if (fresh && cached.upTo === upper && !!cached.exclusive === exclusive) {
+        older = cached.docs;
+      } else if (fresh && !exclusive && !cached.exclusive && cached.upTo < upper) {
+        // Solo leer lo nuevo entre la última vez y ahora
+        const gap = await queryRange(cached.upTo, upper, false);
+        const byId = new Map(cached.docs.map(d => [d.id, d]));
+        gap.forEach(d => byId.set(d.id, d));
+        older = [...byId.values()];
+        lsSet(key, { at: cached.at, upTo: upper, exclusive, docs: older });
+      } else {
+        older = await queryRange(start, upper, exclusive);
+        lsSet(key, { at: Date.now(), upTo: upper, exclusive, docs: older });
       }
-      if (!older) older = await queryRange(start, upper, exclusive);
       memo.set(key, { upTo: upper, at: Date.now(), docs: older });
-      const prev = lsGet(key);
-      lsSet(key, { at: prev && prev.upTo !== upper && prev.at && Date.now() - prev.at < (isPast ? 24 : 6) * 3600e3 ? prev.at : Date.now(), upTo: upper, exclusive, docs: older });
+      pruneOld();
     }
 
     const byId = new Map();
@@ -263,6 +298,9 @@
     loadedPart.forEach(s => byId.set(s.id, s)); // lo que está en memoria es lo más reciente
     return [...byId.values()];
   }
+
+  // ¿Las ventas cargadas en memoria ya cubren el periodo? (entonces no hace falta leer nada)
+  function covers(start) { const { full, oldest } = loadedInfo(); return full || (!!oldest && oldest <= start); }
 
   function summarize(list) {
     const r = { total: 0, profit: 0, lines: 0, units: 0, voided: 0, byMethod: {}, byHour: {}, byEmployee: {}, byProduct: {} };
@@ -284,7 +322,7 @@
     return r;
   }
 
-  const data = { rangeSales, periodBounds, summarize, loadedInfo, dayStart, monthStart, nextMonthStart };
+  const data = { rangeSales, peekRange, covers, periodBounds, summarize, loadedInfo, dayStart, monthStart, nextMonthStart };
 
   // ======================================================================
   // 3) RESUMEN DEL DÍA POR WHATSAPP
