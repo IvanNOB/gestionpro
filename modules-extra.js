@@ -297,15 +297,16 @@ async function processPOSSale() {
         if (discount > 0) lines = distributePOSDiscount(lines, discount);
         if (cash) lines = lines.map(l => ({ ...l, received: cash.received, change: cash.change }));
 
-        // Todo en un solo lote: ventas + stock (con incremento, sin pisar cambios de otros equipos)
+        // Las ventas en un solo lote (o se guardan todas o ninguna)
         const batch = db.batch();
         lines.forEach(l => batch.set(userCollection('sales').doc(l.id), l));
+        const result = await Promise.race([batch.commit().then(() => 'ok'), new Promise(r => setTimeout(() => r('timeout'), 4000))]);
+        // Stock aparte, con incremento (no pisa cambios de otros equipos; si un producto ya no existe, no afecta el cobro)
         posCart.forEach(item => {
             if (products.some(p => p.id === item.productId)) {
-                batch.update(userCollection('products').doc(item.productId), { quantity: firebase.firestore.FieldValue.increment(-item.qty), updatedAt: now });
+                userCollection('products').doc(item.productId).update({ quantity: firebase.firestore.FieldValue.increment(-item.qty), updatedAt: now }).catch(() => {});
             }
         });
-        const result = await Promise.race([batch.commit().then(() => 'ok'), new Promise(r => setTimeout(() => r('timeout'), 4000))]);
 
         lines.forEach(l => sales.push(l));
         posCart.forEach(item => {

@@ -181,8 +181,9 @@ function syncOpenOrders(docs) {
         const next = (byMesa[mid] || []).map(t => { const p = prev.get(t.docId); return p && p.unlocked ? p : t; });
         // (Las tandas enviadas sin internet ya vienen en el snapshot: Firestore incluye las escrituras locales)
         next.sort((a, b) => a.tandaNumber - b.tandaNumber);
-        const before = JSON.stringify((o.tandas || []).map(t => [t.docId, t.status, t.items.length, t.unlocked]));
-        const after = JSON.stringify(next.map(t => [t.docId, t.status, t.items.length, t.unlocked]));
+        const sig = list => JSON.stringify(list.map(t => [t.docId, t.status, t.unlocked, (t.items || []).map(i => [i.productId, i.qty, i.price])]));
+        const before = sig(o.tandas || []);
+        const after = sig(next);
         if (before !== after) changed = true;
         o.tandas = next;
         if (!o.tandas.length && !(o.pending || []).length) { if (orders[mid]) { delete orders[mid]; changed = true; } }

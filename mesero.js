@@ -181,8 +181,9 @@ function syncOpenOrders(docs) {
         const next = (byMesa[mid] || []).map(t => { const p = prev.get(t.docId); return p && p.unlocked ? p : t; });
         // (Las tandas enviadas sin internet ya vienen en el snapshot: Firestore incluye las escrituras locales)
         next.sort((a, b) => a.tandaNumber - b.tandaNumber);
-        const before = JSON.stringify((o.tandas || []).map(t => [t.docId, t.status, t.items.length, t.unlocked]));
-        const after = JSON.stringify(next.map(t => [t.docId, t.status, t.items.length, t.unlocked]));
+        const sig = list => JSON.stringify(list.map(t => [t.docId, t.status, t.unlocked, (t.items || []).map(i => [i.productId, i.qty, i.price])]));
+        const before = sig(o.tandas || []);
+        const after = sig(next);
         if (before !== after) changed = true;
         o.tandas = next;
         if (!o.tandas.length && !(o.pending || []).length) { if (orders[mid]) { delete orders[mid]; changed = true; } }
@@ -1030,16 +1031,18 @@ async function executeMesaPayment(received, change) {
                 stockDeltas[item.productId] = (stockDeltas[item.productId] || 0) + item.qty;
             }
         }
-        Object.entries(stockDeltas).forEach(([pid, qty]) => {
-            batch.update(userCollection('products').doc(pid), { quantity: firebase.firestore.FieldValue.increment(-qty), updatedAt: now });
-        });
         // Marcar todas las tandas enviadas como completadas (quedan en el historial, no se borran)
         for (const t of o.tandas) {
             batch.set(userCollection('orders').doc(t.docId), { status: 'completed', updatedAt: now, createdAt: t.createdAt || now }, { merge: true });
         }
         const committed = await Promise.race([batch.commit().then(() => 'ok'), new Promise(r => setTimeout(() => r('timeout'), 6000))]);
 
-        Object.entries(stockDeltas).forEach(([pid, qty]) => { const p = products.find(x => x.id === pid); if (p) p.quantity -= qty; });
+        // Stock aparte del lote de ventas: si un producto ya no existe, solo falla su stock (no el cobro)
+        Object.entries(stockDeltas).forEach(([pid, qty]) => {
+            const p = products.find(x => x.id === pid);
+            if (p) p.quantity -= qty;
+            userCollection('products').doc(pid).update({ quantity: firebase.firestore.FieldValue.increment(-qty), updatedAt: now }).catch(() => {});
+        });
         allItems.forEach(item => deductInsumos(item.productId, item.qty));
         printTableBillTicket(mesa?.name || 'Mesa', allItems, total, payMethod, received, change);
         delete orders[mesaId];
