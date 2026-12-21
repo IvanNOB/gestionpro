@@ -72,13 +72,23 @@
             }
         });
 
+        function escTurno(t) { return String(t == null ? '' : t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+
         async function loadEmployees() {
             try {
+                // Cuenta bloqueada: no dejar entrar a nadie (antes solo lo revisaba el panel principal)
+                try {
+                    const u = await db.collection('users').doc(currentUser.uid).get();
+                    if (u.exists && u.data().blocked === true) {
+                        document.getElementById('employees-list').innerHTML = '<p style="color:#dc2626;font-weight:700;">🚫 Esta cuenta está suspendida.</p><p style="color:#64748b;font-size:0.85rem;">Comunícate con soporte para reactivarla.</p>';
+                        return;
+                    }
+                } catch (e) { /* sin conexión: seguir con los perfiles */ }
                 const snap = await db.collection('users').doc(currentUser.uid).collection('employees').get();
                 employees = snap.docs.map(doc => ({ id: doc.id, ...doc.data() })).filter(e => e.active !== false);
                 renderEmployees();
             } catch (e) {
-                document.getElementById('employees-list').innerHTML = '<p style="color:#dc2626;">Error cargando perfiles</p>';
+                document.getElementById('employees-list').innerHTML = '<p style="color:#dc2626;">No se pudieron cargar los perfiles. Revisa el internet.</p><button onclick="loadEmployees()" style="margin-top:10px;padding:12px 18px;border:none;border-radius:10px;background:#2563eb;color:#fff;font-weight:700;cursor:pointer;">🔄 Reintentar</button>';
             }
         }
 
@@ -98,11 +108,11 @@
             }
 
             list.innerHTML = employees.map(emp => `
-                <button class="employee-btn" onclick="selectEmployee('${emp.id}')">
+                <button class="employee-btn" data-id="${escTurno(emp.id)}" onclick="selectEmployee(this.dataset.id)">
                     <span class="emp-icon">${roleIcons[emp.role] || '👤'}</span>
                     <div class="emp-info">
-                        <div class="emp-name">${emp.name}</div>
-                        <div class="emp-role">${roleNames[emp.role] || emp.role}</div>
+                        <div class="emp-name">${escTurno(emp.name)}</div>
+                        <div class="emp-role">${escTurno(roleNames[emp.role] || emp.role)}</div>
                     </div>
                 </button>
             `).join('');

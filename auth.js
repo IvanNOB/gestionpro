@@ -53,6 +53,7 @@ async function ensureUserDocument(user) {
 // INICIALIZAR FORMULARIOS
 // ==========================================
 function initAuthForms() {
+    try { auth.languageCode = 'es'; } catch (e) {}
     // Navegación entre formularios
     document.getElementById('show-register').addEventListener('click', (e) => {
         e.preventDefault();
@@ -62,6 +63,8 @@ function initAuthForms() {
         e.preventDefault();
         showForm('login-form');
     });
+    // Los botones "Empezar gratis" de la página principal llegan con #registro
+    if (location.hash === '#registro') showForm('register-form');
     document.getElementById('show-reset').addEventListener('click', (e) => {
         e.preventDefault();
         showForm('reset-form');

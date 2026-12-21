@@ -68,7 +68,7 @@ body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-
 <header class="header">
     <h1>📖 Fichas de Productos</h1>
     <div class="header-btns">
-        <button onclick="window.history.back()">← Volver</button>
+        <button onclick="if (history.length > 1) history.back(); else { window.close(); setTimeout(() => location.href = 'mesero.html', 300); }">← Volver</button>
         <button onclick="location.reload()">🔄</button>
     </div>
 </header>
@@ -130,7 +130,7 @@ function renderFichas(products) {
 
     let html = '';
     Object.entries(categories).sort((a, b) => a[0].localeCompare(b[0])).forEach(([cat, items]) => {
-        html += `<div class="category-title">${catIcons[cat] || '📦'} ${cat}</div>`;
+        html += `<div class="category-title">${catIcons[cat] || "📦"} ${esc(cat)}</div>`;
         html += `<div class="fichas-grid">`;
 
         items.forEach(p => {
