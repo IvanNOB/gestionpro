@@ -82,11 +82,10 @@ function updateStats() {
     const blocked = allUsers.filter(u => u.blocked === true).length;
     const active = total - blocked;
 
-    const today = new Date().toISOString().split('T')[0];
+    const today = localDay(new Date());
     const newToday = allUsers.filter(u => {
-        if (!u.createdAt) return false;
-        const created = u.createdAt.toDate ? u.createdAt.toDate().toISOString().split('T')[0] : '';
-        return created === today;
+        const d = createdDate(u.createdAt);
+        return !!d && localDay(d) === today;
     }).length;
 
     document.getElementById('stat-total-users').textContent = total;
@@ -134,10 +133,12 @@ function renderUsersTable() {
 
     tbody.innerHTML = filtered.map(u => {
         const isBlocked = u.blocked === true;
-        const createdAt = u.createdAt?.toDate
-            ? u.createdAt.toDate().toLocaleDateString('es-CO', { day: '2-digit', month: 'short', year: 'numeric' })
-            : 'Desconocido';
-        const plan = u.plan || 'free';
+        const cd = createdDate(u.createdAt);
+        const createdAt = cd ? cd.toLocaleDateString('es-CO', { day: '2-digit', month: 'short', year: 'numeric' }) : 'Desconocido';
+        const plan = String(u.plan || 'free');
+        // El plan lo puede escribir el propio negocio: nunca va sin escapar (antes se podía inyectar código aquí)
+        const planKey = ['trial', 'basic', 'restaurant', 'premium', 'free'].includes(plan) ? plan : 'free';
+        const label = u.businessName || u.email || '';
         const isAdminUser = isAdmin(u.email || '');
 
         return `<tr>
@@ -145,26 +146,26 @@ function renderUsersTable() {
             <td class="user-email">${escapeHtml(u.email || 'Sin correo')}</td>
             <td>${escapeHtml(u.settings?.businessName || u.businessName || '-')}</td>
             <td>${createdAt}</td>
-            <td><span class="plan-badge plan-${plan}">${plan.toUpperCase()}</span></td>
+            <td><span class="plan-badge plan-${planKey}">${escapeHtml(plan.toUpperCase())}</span></td>
             <td><span class="status-badge ${isBlocked ? 'status-blocked' : 'status-active'}">${isBlocked ? '🚫 Bloqueado' : '✅ Activo'}</span></td>
             <td>
                 ${isAdminUser ? '<span style="color:#64748b;font-size:0.75rem;">Admin</span>' : `
                 <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
                     ${isBlocked
-                        ? `<button class="btn-block btn-unblock-user" onclick="unblockUser('${u.uid}')" title="Desbloquear">✅</button>`
-                        : `<button class="btn-block btn-block-user" onclick="blockUser('${u.uid}')" title="Bloquear">🚫</button>`
+                        ? `<button class="btn-block btn-unblock-user" onclick="unblockUser(${jsArg(u.uid)})" title="Desbloquear">✅</button>`
+                        : `<button class="btn-block btn-block-user" onclick="blockUser(${jsArg(u.uid)})" title="Bloquear">🚫</button>`
                     }
-                    <button class="btn-block" style="background:rgba(16,185,129,0.15);color:#6ee7b7;border:1px solid rgba(16,185,129,0.3);" onclick="enterAsUser('${u.uid}', '${(u.businessName || u.email || '').replace(/'/g, '')}')" title="Entrar a esta cuenta">👁️</button>
-                    <button class="btn-block" style="background:rgba(99,91,255,0.15);color:#93c5fd;border:1px solid rgba(99,91,255,0.3);" onclick="loadDemoForUser('${u.uid}', '${(u.businessName || '').replace(/'/g, '')}')" title="Cargar demo">📦</button>
-                    <button class="btn-block" style="background:rgba(223,27,65,0.1);color:#fca5a5;border:1px solid rgba(223,27,65,0.2);" onclick="deleteUserAccount('${u.uid}', '${(u.businessName || u.email || '').replace(/'/g, '')}')" title="Eliminar cuenta">🗑️</button>
-                    <select onchange="changePlan('${u.uid}', this.value)" style="padding:5px 8px;border-radius:6px;border:1px solid #334155;background:#0a0e1a;color:#e2e8f0;font-size:0.72rem;cursor:pointer;">
+                    <button class="btn-block" style="background:rgba(16,185,129,0.15);color:#6ee7b7;border:1px solid rgba(16,185,129,0.3);" onclick="enterAsUser(${jsArg(u.uid)}, ${jsArg(label)})" title="Entrar a esta cuenta">👁️</button>
+                    <button class="btn-block" style="background:rgba(99,91,255,0.15);color:#93c5fd;border:1px solid rgba(99,91,255,0.3);" onclick="loadDemoForUser(${jsArg(u.uid)}, ${jsArg(u.businessName || '')})" title="Cargar demo">📦</button>
+                    <button class="btn-block" style="background:rgba(223,27,65,0.1);color:#fca5a5;border:1px solid rgba(223,27,65,0.2);" onclick="deleteUserAccount(${jsArg(u.uid)}, ${jsArg(label)})" title="Eliminar cuenta">🗑️</button>
+                    <select onchange="changePlan(${jsArg(u.uid)}, this.value)" style="padding:5px 8px;border-radius:6px;border:1px solid #334155;background:#0a0e1a;color:#e2e8f0;font-size:0.72rem;cursor:pointer;">
                         <option value="trial" ${plan==='trial'?'selected':''}>Trial</option>
                         <option value="basic" ${plan==='basic'?'selected':''}>Básico</option>
                         <option value="restaurant" ${plan==='restaurant'?'selected':''}>Restaurant</option>
                         <option value="premium" ${plan==='premium'?'selected':''}>Premium</option>
                         <option value="free" ${plan==='free'?'selected':''}>Free</option>
                     </select>
-                    <select onchange="changeBusinessType('${u.uid}', this.value)" style="padding:5px 8px;border-radius:6px;border:1px solid #334155;background:#0a0e1a;color:#e2e8f0;font-size:0.72rem;cursor:pointer;">
+                    <select onchange="changeBusinessType(${jsArg(u.uid)}, this.value)" style="padding:5px 8px;border-radius:6px;border:1px solid #334155;background:#0a0e1a;color:#e2e8f0;font-size:0.72rem;cursor:pointer;">
                         <option value="general" ${(u.businessType||'')==='general'?'selected':''}>📦 General (todo)</option>
                         <option value="restaurant" ${(u.businessType||'')==='restaurant'?'selected':''}>🍽️ Restaurante/Café</option>
                         <option value="store" ${(u.businessType||'')==='store'?'selected':''}>🏪 Tienda/Ferretería</option>
@@ -233,10 +234,18 @@ async function handleLogout() {
 // UTILIDADES
 // ==========================================
 function escapeHtml(text) {
-    const d = document.createElement('div');
-    d.textContent = text || '';
-    return d.innerHTML;
+    // También escapa comillas: los nombres van dentro de atributos (onclick, value)
+    return String(text == null ? '' : text).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
+// Texto seguro para pasar como argumento dentro de onclick="fn(...)"
+function jsArg(v) { return escapeHtml(JSON.stringify(String(v == null ? '' : v))); }
+// Fecha de creación: Timestamp de Firestore, texto ISO o número
+function createdDate(v) {
+    if (!v) return null;
+    const d = typeof v.toDate === 'function' ? v.toDate() : new Date(v);
+    return isNaN(d.getTime()) ? null : d;
+}
+function localDay(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
 
 function showToast(message, type = 'info') {
     const container = document.getElementById('toast-container');
@@ -268,6 +277,7 @@ function enterAsUser(uid, name) {
 async function changeBusinessType(uid, type) {
     const user = allUsers.find(u => u.uid === uid);
     if (!user) return;
+    if (!confirm(`¿Cambiar el tipo de negocio de "${user.businessName || user.email}" a "${type}"?\nEsto cambia qué módulos ve en su menú.`)) { renderUsersTable(); return; }
 
     try {
         await db.collection('users').doc(uid).update({
@@ -288,6 +298,7 @@ async function changeBusinessType(uid, type) {
 async function changePlan(uid, newPlan) {
     const user = allUsers.find(u => u.uid === uid);
     if (!user) return;
+    if (!confirm(`¿Cambiar el plan de "${user.businessName || user.email}" a "${newPlan}"?`)) { renderUsersTable(); return; }
 
     try {
         await db.collection('users').doc(uid).update({
@@ -309,6 +320,14 @@ async function changePlan(uid, newPlan) {
 // CARGAR DEMO REMOTA PARA UN USUARIO
 // ==========================================
 async function loadDemoForUser(uid, businessName) {
+    // Protección: un negocio real con ventas no debe recibir datos de demostración por error
+    try {
+        const has = await db.collection('users').doc(uid).collection('sales').limit(1).get();
+        if (!has.empty) {
+            const typed = prompt(`⚠️ "${businessName || uid}" ya tiene ventas reales.\nLa demo agregaría productos, mesas y ventas FALSAS a sus reportes.\n\nSi de verdad quieres hacerlo, escribe el nombre exacto del negocio:`);
+            if (typed === null || typed.trim() !== String(businessName || '').trim() || !typed.trim()) { showToast('Demo cancelada', 'info'); return; }
+        }
+    } catch (e) { showToast('No se pudo verificar el negocio: ' + e.message, 'error'); return; }
     const demoType = prompt('¿Qué demo cargar?\n1 = Cafetería\n2 = Tienda\n3 = Restaurante\n4 = Heladería', '1');
     if (!demoType) return;
 
@@ -321,6 +340,12 @@ async function loadDemoForUser(uid, businessName) {
 
     try {
         const demos = getDemoData(demoType);
+
+        // Todo lo de la demo queda marcado con demo:true (para poder identificarlo y quitarlo)
+        const tag = arr => (arr || []).forEach(x => { x.demo = true; });
+        [demos.products, demos.insumos, demos.recipes, demos.mesas, demos.sales].forEach(tag);
+        // Mesas con id propio: antes se sobrescribían mesa_1..mesa_4, las mismas del negocio
+        (demos.mesas || []).forEach(m => { m.id = 'demo_' + m.id + '_' + Date.now().toString(36); });
 
         // Cargar productos
         for (const p of demos.products) {
@@ -347,11 +372,7 @@ async function loadDemoForUser(uid, businessName) {
             await userDoc.collection('sales').doc(s.id).set(s);
         }
 
-        // Actualizar settings
-        await userDoc.update({
-            'settings.businessName': `${demoName} ${businessName || 'Demo'}`,
-            'settings.monthlyGoal': 5000000
-        });
+        // (Ya no se cambia el nombre del negocio: salía en tickets y en el menú QR)
 
         showToast(`✅ Demo "${demoName}" cargada exitosamente para ${businessName}`, 'success');
     } catch (e) {
@@ -495,8 +516,8 @@ function getDemoData(type) {
 // ELIMINAR CUENTA DE USUARIO
 // ==========================================
 async function deleteUserAccount(uid, name) {
-    if (!confirm(`⚠️ ¿Eliminar la cuenta de "${name}"?\n\nSe borrarán TODOS sus datos:\n- Productos\n- Ventas\n- Insumos\n- Recetas\n- Mesas\n- Clientes\n- Todo\n\n¡Esta acción NO se puede deshacer!`)) return;
-    if (!confirm(`¿Estás SEGURO? Se eliminará "${name}" permanentemente.`)) return;
+    const typed = prompt(`⚠️ Eliminar "${name}" borra TODOS sus datos (ventas, productos, caja, mesas...).\n¡No se puede deshacer! Descarga antes una copia desde su panel.\n\nEscribe el nombre exacto para confirmar:`);
+    if (typed === null || !typed.trim() || typed.trim() !== String(name || '').trim()) { showToast('Eliminación cancelada', 'info'); return; }
 
     showToast(`Eliminando cuenta de ${name}...`, 'info');
 
@@ -504,12 +525,17 @@ async function deleteUserAccount(uid, name) {
         const userRef = db.collection('users').doc(uid);
         
         // Borrar todas las subcolecciones
-        const collections = ['products', 'sales', 'history', 'clients', 'suppliers', 'expenses', 'insumos', 'recipes', 'mesas', 'orders', 'employees'];
+        const collections = ['products', 'sales', 'history', 'clients', 'suppliers', 'expenses', 'insumos', 'recipes', 'mesas', 'orders', 'employees', 'cashMovements', 'cashOpenings', 'cashState', 'cashCloses', 'debts', 'deliveryOrders', 'appointments', 'quotes', 'combos', 'branches', 'returns', 'purchaseLots', 'promotions', 'gramHistory'];
         for (const col of collections) {
-            const snap = await userRef.collection(col).get();
-            const batch = db.batch();
-            snap.docs.forEach(doc => batch.delete(doc.ref));
-            if (snap.docs.length > 0) await batch.commit();
+            // Por lotes de 400 (con miles de ventas un solo lote fallaba a la mitad)
+            for (let round = 0; round < 500; round++) {
+                const part = await userRef.collection(col).limit(400).get();
+                if (part.empty) break;
+                const b = db.batch();
+                part.docs.forEach(doc => b.delete(doc.ref));
+                await b.commit();
+                if (part.size < 400) break;
+            }
         }
 
         // Borrar el documento del usuario

@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="es">
 <head>
+<meta name="robots" content="noindex">
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>GestiónPro - Admin Remote</title>
@@ -97,7 +98,7 @@ tr.low-stock td:first-child { border-left: 2px solid var(--accent-amber); }
         <span id="remote-plan-chip" class="plan-chip free" style="display:none;"></span>
     </div>
     <div class="admin-bar-actions">
-        <button onclick="loadUserData()" title="Volver a cargar los datos">🔄 Actualizar</button>
+        <button onclick="loadUserData({ reloadSales: true })" title="Volver a cargar los datos">🔄 Actualizar</button>
         <button onclick="copyUid()" title="Copiar UID">📋 Copiar UID</button>
         <button class="btn-close-remote" onclick="window.close()">✕ Cerrar</button>
     </div>
@@ -127,7 +128,15 @@ tr.low-stock td:first-child { border-left: 2px solid var(--accent-amber); }
 <script>
 const ADMIN_EMAILS = ['kalethcano0216@gmail.com'];
 const params = new URLSearchParams(window.location.search);
-const targetUid = params.get('uid');
+const rawUid = params.get('uid') || '';
+// Solo un uid válido (letras, números, - y _): evita inyectar HTML con un enlace manipulado
+const targetUid = /^[A-Za-z0-9_-]{1,128}$/.test(rawUid) ? rawUid : '';
+const SALES_PAGE = 500;      // ventas por página (antes se descargaban TODAS en cada carga y en cada acción)
+let salesAllLoaded = false;
+let salesLastDoc = null;
+let currentTab = 'overview';
+let monthStatsCache = null;  // ventas del mes (consulta por rango, en memoria hasta "Actualizar")
+let adminNotesPrivate = null;
 
 let userData = {};
 let products = [];
@@ -149,7 +158,9 @@ auth.onAuthStateChanged(async (user) => {
     await loadUserData();
 });
 
-async function loadUserData() {
+async function loadUserData(opts = {}) {
+    if (!targetUid) { document.getElementById('content').innerHTML = '<p style="padding:40px;">Enlace inválido.</p>'; return; }
+    if (opts.reloadSales) { sales = []; salesAllLoaded = false; salesLastDoc = null; monthStatsCache = null; }
     try {
         const userDoc = await db.collection('users').doc(targetUid).get();
         userData = userDoc.exists ? userDoc.data() : {};
@@ -161,30 +172,70 @@ async function loadUserData() {
         planChip.className = 'plan-chip ' + (['premium','restaurant'].includes(planValue) ? planValue : 'free');
         planChip.style.display = 'inline-block';
 
+        const userRef = db.collection('users').doc(targetUid);
+        const needSales = !sales.length && !salesAllLoaded;
         const [prodSnap, salesSnap, empSnap, mesasSnap, expSnap, ordersSnap] = await Promise.all([
-            db.collection('users').doc(targetUid).collection('products').get(),
-            db.collection('users').doc(targetUid).collection('sales').get(),
-            db.collection('users').doc(targetUid).collection('employees').get(),
-            db.collection('users').doc(targetUid).collection('mesas').get(),
-            db.collection('users').doc(targetUid).collection('expenses').get(),
-            db.collection('users').doc(targetUid).collection('orders').get()
+            userRef.collection('products').get(),
+            needSales ? userRef.collection('sales').orderBy('date', 'desc').limit(SALES_PAGE).get() : Promise.resolve(null),
+            userRef.collection('employees').get(),
+            userRef.collection('mesas').get(),
+            userRef.collection('expenses').get(),
+            userRef.collection('orders').where('status', 'in', ['active', 'preparing', 'ready', 'delivered']).get()
         ]);
 
         products = prodSnap.docs.map(d => ({ id: d.id, ...d.data() }));
-        sales = salesSnap.docs.map(d => ({ id: d.id, ...d.data() }));
-        sales.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+        if (salesSnap) {
+            sales = salesSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+            salesAllLoaded = salesSnap.size < SALES_PAGE;
+            salesLastDoc = salesSnap.docs[salesSnap.docs.length - 1] || null;
+        }
+        // Nota interna privada: se guarda en el documento del admin (antes quedaba pública con el menú QR)
+        if (adminNotesPrivate === null) {
+            try {
+                const me = auth.currentUser;
+                const n = await db.collection('users').doc(me.uid).collection('adminNotes').doc(targetUid).get();
+                adminNotesPrivate = n.exists ? (n.data().text || '') : '';
+            } catch (e) { adminNotesPrivate = ''; }
+        }
         employees = empSnap.docs.map(d => ({ id: d.id, ...d.data() }));
         mesas = mesasSnap.docs.map(d => ({ id: d.id, ...d.data() }));
         expenses = expSnap.docs.map(d => ({ id: d.id, ...d.data() }));
         orders = ordersSnap.docs.map(d => ({ id: d.id, ...d.data() })).filter(o => o.status !== 'completed');
 
-        showTab('overview');
+        showTab(currentTab || 'overview'); // quedarse en la pestaña actual después de una acción
     } catch (e) {
         document.getElementById('content').innerHTML = `<p style="color:#dc2626;padding:40px;">Error: ${e.message}</p>`;
     }
 }
 
+// Ventas del mes completas con una consulta por rango (no hace falta descargar todo el historial)
+async function ensureMonthStats() {
+    if (monthStatsCache) return monthStatsCache;
+    const now = new Date();
+    const start = new Date(now.getFullYear(), now.getMonth(), 1).toISOString();
+    const end = new Date(now.getFullYear(), now.getMonth() + 1, 1).toISOString();
+    let list;
+    const oldest = sales.length ? sales[sales.length - 1].date : null;
+    if (salesAllLoaded || (oldest && oldest <= start)) list = sales.filter(s => s.date >= start && s.date < end);
+    else {
+        const snap = await db.collection('users').doc(targetUid).collection('sales').where('date', '>=', start).where('date', '<', end).get();
+        list = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    }
+    const ok = list.filter(s => !s.voided);
+    monthStatsCache = { total: ok.reduce((a, v) => a + (v.total || 0), 0), profit: ok.reduce((a, v) => a + (v.profit || 0), 0), count: ok.length, voided: list.length - ok.length };
+    return monthStatsCache;
+}
+
+async function loadMoreAdminSales() {
+    if (salesAllLoaded || !salesLastDoc) return;
+    const snap = await db.collection('users').doc(targetUid).collection('sales').orderBy('date', 'desc').startAfter(salesLastDoc).limit(SALES_PAGE).get();
+    sales = sales.concat(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+    salesAllLoaded = snap.size < SALES_PAGE;
+    salesLastDoc = snap.docs[snap.docs.length - 1] || salesLastDoc;
+}
+
 function showTab(tab) {
+    currentTab = tab;
     document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
     const activeTab = document.querySelector(`.tab[onclick*="'${tab}'"]`);
     if (activeTab) activeTab.classList.add('active');
@@ -192,25 +243,28 @@ function showTab(tab) {
     const content = document.getElementById('content');
 
     if (tab === 'overview') {
-        const totalSales = sales.reduce((s, v) => s + (v.total || 0), 0);
-        const totalProfit = sales.reduce((s, v) => s + (v.profit || 0), 0);
+        // Totales del MES (completos) en vez de "todas las ventas" (que obligaba a leer miles de documentos)
+        const ms = monthStatsCache || { total: 0, profit: 0, count: 0 };
+        if (!monthStatsCache) ensureMonthStats().then(() => { if (currentTab === 'overview') showTab('overview'); }).catch(() => {});
+        const totalSales = ms.total;
+        const totalProfit = ms.profit;
         const totalExpenses = expenses.reduce((s, e) => s + (e.amount || 0), 0);
         const planValue = (userData.plan || userData.settings?.plan || 'free');
 
         const todayStr = localDay(new Date());
-        const salesToday = sales.filter(s => s.date && localDay(s.date) === todayStr);
+        const salesToday = sales.filter(s => s.date && !s.voided && localDay(s.date) === todayStr);
         const totalToday = salesToday.reduce((s, v) => s + (v.total || 0), 0);
-        const avgTicket = sales.length ? totalSales / sales.length : 0;
+        const avgTicket = ms.count ? totalSales / ms.count : 0;
         const lowStockProducts = products.filter(p => (p.quantity ?? 0) <= (p.minStock ?? 0));
 
         content.innerHTML = `
             <div class="stat-grid">
                 <div class="stat" style="--stat-color:${'var(--accent-blue)'}"><div class="stat-icon">📦</div><div class="value">${products.length}</div><div class="label">Productos</div></div>
-                <div class="stat" style="--stat-color:${'var(--accent-purple)'}"><div class="stat-icon">💰</div><div class="value">${sales.length}</div><div class="label">Ventas (total)</div></div>
+                <div class="stat" style="--stat-color:${'var(--accent-purple)'}"><div class="stat-icon">💰</div><div class="value">${ms.count}</div><div class="label">Ventas del mes</div></div>
                 <div class="stat" style="--stat-color:${'var(--accent-pink)'}"><div class="stat-icon">👥</div><div class="value">${employees.length}</div><div class="label">Empleados</div></div>
                 <div class="stat" style="--stat-color:${'var(--accent-cyan)'}"><div class="stat-icon">🪑</div><div class="value">${mesas.length}</div><div class="label">Mesas</div></div>
-                <div class="stat" style="--stat-color:${'var(--accent-green)'}"><div class="stat-icon">📈</div><div class="value">$${Math.round(totalSales).toLocaleString('es-CO')}</div><div class="label">Ingresos</div></div>
-                <div class="stat" style="--stat-color:${'var(--accent-emerald)'}"><div class="stat-icon">✅</div><div class="value">$${Math.round(totalProfit).toLocaleString('es-CO')}</div><div class="label">Ganancia</div></div>
+                <div class="stat" style="--stat-color:${'var(--accent-green)'}"><div class="stat-icon">📈</div><div class="value">$${Math.round(totalSales).toLocaleString('es-CO')}</div><div class="label">Ingresos del mes</div></div>
+                <div class="stat" style="--stat-color:${'var(--accent-emerald)'}"><div class="stat-icon">✅</div><div class="value">$${Math.round(totalProfit).toLocaleString('es-CO')}</div><div class="label">Ganancia del mes</div></div>
                 <div class="stat" style="--stat-color:${'var(--accent-red)'}"><div class="stat-icon">💸</div><div class="value">$${Math.round(totalExpenses).toLocaleString('es-CO')}</div><div class="label">Gastos</div></div>
                 <div class="stat" style="--stat-color:${'var(--accent-amber)'}"><div class="stat-icon">⭐</div><div class="value" style="text-transform:capitalize;">${esc(planValue)}</div><div class="label">Plan</div></div>
             </div>
@@ -245,7 +299,8 @@ function showTab(tab) {
             </div>
 
             <div class="card"><h3>📝 Notas internas (solo tú las ves)</h3>
-                <textarea id="admin-notes-input" placeholder="Ej: reportó bug con impresora el 3/sep, pidió factura..." style="width:100%;min-height:90px;padding:12px;border-radius:10px;border:1px solid var(--border);background:var(--bg-card-soft);color:var(--text-primary);font-family:inherit;font-size:0.85rem;resize:vertical;margin-bottom:10px;">${esc(userData.adminNotes || '')}</textarea>
+                ${userData.adminNotes && !adminNotesPrivate ? '<div style="font-size:0.75rem;color:#f59e0b;margin-bottom:6px;">⚠️ Esta nota antigua es visible públicamente. Al guardarla se vuelve privada.</div>' : ''}
+                <textarea id="admin-notes-input" placeholder="Ej: reportó bug con impresora el 3/sep, pidió factura..." style="width:100%;min-height:90px;padding:12px;border-radius:10px;border:1px solid var(--border);background:var(--bg-card-soft);color:var(--text-primary);font-family:inherit;font-size:0.85rem;resize:vertical;margin-bottom:10px;">${esc(adminNotesPrivate || userData.adminNotes || '')}</textarea>
                 <button class="btn-action btn-edit" onclick="saveAdminNotes()">💾 Guardar nota</button>
             </div>`;
     } else if (tab === 'products') {
@@ -388,6 +443,12 @@ function showTab(tab) {
 }
 
 async function deleteRemoteDoc(collection, docId, name) {
+    let warn = '';
+    if (collection === 'employees') {
+        const emp = employees.find(e => e.id === docId);
+        if (emp && emp.role === 'owner') warn = '\n\n⚠️ Es un perfil de DUEÑO: si es el único, el negocio puede quedar sin acceso de dueño.';
+    }
+    if (!confirm(`¿Eliminar "${name}"? No se puede deshacer.${warn}`)) return;
     try {
         await db.collection('users').doc(targetUid).collection(collection).doc(docId).delete();
         showNotice(`"${name}" eliminado`);
@@ -444,8 +505,13 @@ async function toggleBlockAccount() {
 async function saveAdminNotes() {
     try {
         const notes = document.getElementById('admin-notes-input').value;
-        await db.collection('users').doc(targetUid).update({ adminNotes: notes });
-        userData.adminNotes = notes;
+        const me = auth.currentUser;
+        await db.collection('users').doc(me.uid).collection('adminNotes').doc(targetUid).set({ text: notes, updatedAt: new Date().toISOString() });
+        adminNotesPrivate = notes;
+        if (userData.adminNotes !== undefined) {
+            await db.collection('users').doc(targetUid).update({ adminNotes: firebase.firestore.FieldValue.delete() });
+            delete userData.adminNotes;
+        }
         showNotice('📝 Nota guardada');
     } catch (e) { showNotice('Error: ' + e.message); }
 }
@@ -528,39 +594,63 @@ async function resetEmployeePin(empId, name) {
 }
 
 async function clearUserSales() {
-    if (!confirm('¿Borrar TODAS las ventas de este usuario?')) return;
+    const name = userData.settings?.businessName || userData.businessName || '';
+    const typed = prompt(`⚠️ Esto borra TODAS las ventas de "${name}" y no se puede deshacer.\nEscribe el nombre exacto del negocio para confirmar:`);
+    if (typed === null || !typed.trim() || typed.trim() !== String(name).trim()) { showNotice('Cancelado'); return; }
     try {
-        const snap = await db.collection('users').doc(targetUid).collection('sales').get();
-        const batch = db.batch();
-        snap.docs.forEach(doc => batch.delete(doc.ref));
-        await batch.commit();
-        showNotice('Ventas borradas');
-        await loadUserData();
+        let deleted = 0;
+        for (let round = 0; round < 500; round++) {
+            const part = await db.collection('users').doc(targetUid).collection('sales').limit(400).get();
+            if (part.empty) break;
+            const batch = db.batch();
+            part.docs.forEach(doc => batch.delete(doc.ref));
+            await batch.commit();
+            deleted += part.size;
+            showNotice(`Borrando ventas... ${deleted}`);
+            if (part.size < 400) break;
+        }
+        showNotice(`Ventas borradas (${deleted})`);
+        await loadUserData({ reloadSales: true });
     } catch (e) { showNotice('Error: ' + e.message); }
 }
 
-function filterAdminSales() {
+const adminDayCache = {};
+async function filterAdminSales() {
     const dateFilter = document.getElementById('admin-sales-date')?.value || '';
     let filtered = sales;
     if (dateFilter) {
-        filtered = sales.filter(s => s.date && localDay(s.date) === dateFilter);
+        const [y, m, d] = dateFilter.split('-').map(Number);
+        const start = new Date(y, m - 1, d).toISOString(), end = new Date(y, m - 1, d + 1).toISOString();
+        const oldest = sales.length ? sales[sales.length - 1].date : null;
+        if (salesAllLoaded || (oldest && oldest <= start)) filtered = sales.filter(s => s.date && localDay(s.date) === dateFilter);
+        else {
+            // Día fuera de lo cargado: consultar solo ese día
+            if (!adminDayCache[dateFilter]) {
+                const snap = await db.collection('users').doc(targetUid).collection('sales').where('date', '>=', start).where('date', '<', end).get();
+                adminDayCache[dateFilter] = snap.docs.map(x => ({ id: x.id, ...x.data() })).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+            }
+            filtered = adminDayCache[dateFilter];
+        }
+    } else if (adminSalesShown > sales.length && !salesAllLoaded) {
+        await loadMoreAdminSales();
+        filtered = sales;
     }
-    const total = filtered.reduce((s, v) => s + (v.total || 0), 0);
+    const total = filtered.filter(s => !s.voided).reduce((s, v) => s + (v.total || 0), 0);
     const countEl = document.getElementById('admin-sales-count');
-    if (countEl) countEl.textContent = `${filtered.length} ventas — Total: $${Math.round(total).toLocaleString('es-CO')}`;
+    if (countEl) countEl.textContent = `${filtered.length}${!dateFilter && !salesAllLoaded ? '+' : ''} ventas — Total${!dateFilter && !salesAllLoaded ? ' de las cargadas' : ''}: $${Math.round(total).toLocaleString('es-CO')} (sin anuladas)`;
     const container = document.getElementById('admin-sales-table');
     if (!container) return;
     const visible = filtered.slice(0, adminSalesShown);
     const fmtDate = d => { const dt = new Date(d); return isNaN(dt) ? '-' : dt.toLocaleDateString('es-CO', {day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'}); };
     container.innerHTML = `<div style="overflow-x:auto;"><table><thead><tr><th>Fecha</th><th>Producto</th><th>Cant</th><th>Total</th><th>Método</th><th>Vendió</th></tr></thead>
-        <tbody>${visible.map(s => `<tr>
-            <td>${fmtDate(s.date)}</td>
+        <tbody>${visible.map(s => `<tr${s.voided ? ' style="opacity:.55;text-decoration:line-through;" title="Anulada"' : ''}>
+            <td>${fmtDate(s.date)}${s.voided ? ' <b style="color:#dc2626;text-decoration:none;">Anulada</b>' : ''}</td>
             <td>${esc(s.productName || '-')}</td><td>${s.quantity ?? '-'}</td>
             <td>$${Math.round(s.total || 0).toLocaleString('es-CO')}</td>
             <td>${esc(s.method || '-')}</td>
             <td>${esc(s.soldBy || '-')}</td>
         </tr>`).join('') || '<tr><td colspan="6" style="text-align:center;color:var(--text-muted);">Sin ventas para este filtro</td></tr>'}</tbody></table></div>
-        ${filtered.length > visible.length ? `<div style="text-align:center;margin-top:14px;color:var(--text-muted);font-size:0.8rem;">Mostrando ${visible.length} de ${filtered.length}<br><button class="btn-action btn-edit" style="margin-top:8px;" onclick="adminSalesShown+=200;filterAdminSales()">Cargar más</button></div>` : ''}`;
+        ${(filtered.length > visible.length || (!dateFilter && !salesAllLoaded)) ? `<div style="text-align:center;margin-top:14px;color:var(--text-muted);font-size:0.8rem;">Mostrando ${visible.length} de ${filtered.length}<br><button class="btn-action btn-edit" style="margin-top:8px;" onclick="adminSalesShown+=200;filterAdminSales()">Cargar más</button></div>` : ''}`;
 }
 
 function exportProductsCSV() {
@@ -706,8 +796,18 @@ async function hashPinAdmin(pin) {
     return hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
 }
 
+async function demoAllowed() {
+    // Un negocio con ventas reales no debe recibir datos falsos por error
+    const has = await db.collection('users').doc(targetUid).collection('sales').limit(1).get();
+    if (has.empty) return true;
+    const name = userData.settings?.businessName || userData.businessName || '';
+    const typed = prompt(`⚠️ "${name}" ya tiene ventas reales. La demo agregaría pedidos, ventas y gastos FALSOS a su caja y reportes.\n\nSi de verdad quieres hacerlo, escribe el nombre exacto del negocio:`);
+    return typed !== null && !!typed.trim() && typed.trim() === String(name).trim();
+}
+
 async function loadDemoForRemoteUser() {
     if (!confirm('Cargar demo completa en esta cuenta? Esto NO borra datos existentes. Incluye: productos con imagenes, mesas con pedidos activos, insumos, recetas, empleados, clientes, ventas, gastos y delivery.')) return;
+    if (!await demoAllowed()) { showNotice('Demo cancelada'); return; }
     showNotice('Cargando demo completa (puede tardar 30s)...');
     const userRef = db.collection('users').doc(targetUid);
     try {
@@ -732,7 +832,10 @@ async function loadDemoForRemoteUser() {
         for (let i = 1; i <= 6; i++) { const id = generateId(); mesaIds.push(id); await userRef.collection('mesas').doc(id).set({id, name:'Mesa '+i, capacity:4, status:'libre', createdAt: new Date().toISOString()}); }
         const o1 = generateId(); await userRef.collection('orders').doc(o1).set({id:o1, mesaId:mesaIds[1], mesaName:'Mesa 2', status:'active', items:[{productId:productIds[5].id, name:'Hamburguesa Clasica', price:15000, qty:2},{productId:productIds[7].id, name:'Jugo de Lulo Natural', price:4500, qty:2}], createdAt: new Date(Date.now()-15*60000).toISOString(), createdBy:'Miguel (Mesero)'});
         const o2 = generateId(); await userRef.collection('orders').doc(o2).set({id:o2, mesaId:mesaIds[3], mesaName:'Mesa 4', status:'preparing', items:[{productId:productIds[6].id, name:'Almuerzo Ejecutivo', price:12000, qty:3},{productId:productIds[8].id, name:'Limonada de Coco', price:5500, qty:3},{productId:productIds[10].id, name:'Brownie con Helado', price:7000, qty:1}], createdAt: new Date(Date.now()-8*60000).toISOString(), createdBy:'Miguel (Mesero)'});
-        const emps = [{name:'Carlos (Dueno)',role:'owner',pin:'1234'},{name:'Laura (Cajera)',role:'caja',pin:'5678'},{name:'Miguel (Mesero)',role:'waiter',pin:'0000'}];
+        // Empleados de demo solo si el negocio no tiene ninguno (si ya tiene, no se tocan sus perfiles ni PIN).
+        // Se incluye un dueño (PIN 1234): sin un perfil de dueño, turno.html no deja entrar como dueño.
+        const empSnapDemo = await userRef.collection('employees').limit(1).get();
+        const emps = empSnapDemo.empty ? [{name:'Carlos (Dueno)',role:'owner',pin:'1234'},{name:'Laura (Cajera)',role:'caja',pin:'5678'},{name:'Miguel (Mesero)',role:'waiter',pin:'0000'}] : [];
         for (const emp of emps) { const id = generateId(); const hp = await hashPinAdmin(emp.pin); await userRef.collection('employees').doc(id).set({id, name:emp.name, email:'', role:emp.role, pin:hp, active:true, createdAt:new Date().toISOString()}); }
         const cls = [{name:'Maria Gonzalez',phone:'310 123 4567',email:'maria@correo.com',notes:'Cliente frecuente'},{name:'Pedro Martinez',phone:'300 987 6543',email:'',notes:'Almuerzo diario'},{name:'Ana Lopez',phone:'315 456 7890',email:'',notes:'Sin gluten'},{name:'Don Felipe Jaramillo',phone:'312 111 2222',email:'',notes:'Fiado autorizado'},{name:'Restaurante La Esquina',phone:'604 999 8888',email:'',notes:'Compra al por mayor'}];
         for (const c of cls) { const id = generateId(); await userRef.collection('clients').doc(id).set({id,...c, createdAt:new Date().toISOString()}); }
@@ -752,7 +855,7 @@ async function loadDemoForRemoteUser() {
         const del2 = generateId(); await userRef.collection('deliveryOrders').doc(del2).set({id:del2, client:'Sandra Rios', phone:'310 888 7777', address:'Calle 45 #12-34, Barrio Centro', type:'delivery', items:[{productId:productIds[6].id, name:'Almuerzo Ejecutivo', price:12000, cost:6000, qty:2},{productId:productIds[8].id, name:'Limonada de Coco', price:5500, cost:2500, qty:2}], subtotal:35000, deliveryFee:5000, total:40000, status:'pendiente', date:new Date().toISOString(), createdBy:'Laura (Cajera)'});
         const f1 = generateId(); await userRef.collection('debts').doc(f1).set({id:f1, client:'Don Felipe Jaramillo', amount:45000, concept:'Almuerzos de la semana', paid:12000, date:new Date(Date.now()-3*86400000).toISOString(), status:'pendiente'});
         const f2 = generateId(); await userRef.collection('debts').doc(f2).set({id:f2, client:'Pedro Martinez', amount:15000, concept:'Hamburguesa + jugo fiado', paid:0, date:new Date().toISOString(), status:'pendiente'});
-        await userRef.update({'settings.monthlyGoal': 5000000, 'settings.businessType': 'restaurant'});
+        // (Ya no se cambia el tipo de negocio ni la meta: eso es del dueño)
         showNotice('Demo COMPLETA cargada! 13 productos con fotos, 6 mesas (2 con pedidos), 10 insumos, 5 recetas, 2 delivery, 2 fiados, ~60 ventas');
         await loadUserData();
     } catch (e) { showNotice('Error: ' + e.message); console.error(e); }
@@ -760,6 +863,7 @@ async function loadDemoForRemoteUser() {
 
 async function loadDemoProductsOnly() {
     if (!confirm('¿Cargar solo productos de demo?')) return;
+    if (!await demoAllowed()) { showNotice('Demo cancelada'); return; }
     const userRef = db.collection('users').doc(targetUid);
     const demoProducts = [
         { name: 'Café Tinto', category: 'Cafetería', quantity: 120, cost: 800, price: 2500, minStock: 10 },
@@ -785,7 +889,7 @@ function localDay(d) {
     return dt.getFullYear() + '-' + String(dt.getMonth() + 1).padStart(2, '0') + '-' + String(dt.getDate()).padStart(2, '0');
 }
 let adminSalesShown = 100;
-function esc(t) { const d = document.createElement('div'); d.textContent = t || ''; return d.innerHTML; }
+function esc(t) { return String(t == null ? '' : t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
 </script>
 </body>
 </html>

@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="es">
 <head>
+<meta name="robots" content="noindex">
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>GestiónPro - Cargar Demo Cafetería</title>
@@ -193,6 +194,16 @@
 
             const userDoc = db.collection('users').doc(user.uid);
 
+            // Protección: esta página escribe en la cuenta con sesión abierta. Si ya tiene ventas
+            // reales, no cargar datos falsos sin confirmación escrita.
+            try {
+                const has = await userDoc.collection('sales').limit(1).get();
+                if (!has.empty) {
+                    const typed = prompt('⚠️ Esta cuenta ya tiene ventas reales. La demo agregaría ventas y gastos FALSOS a sus reportes y caja.\n\nSi de verdad quieres continuar, escribe: CARGAR DEMO');
+                    if (typed !== 'CARGAR DEMO') { status.className = 'status error'; status.textContent = 'Cancelado.'; btn.disabled = false; return; }
+                } else if (!confirm('¿Cargar datos de demostración en esta cuenta?')) { btn.disabled = false; return; }
+            } catch (e) { status.className = 'status error'; status.textContent = '❌ ' + e.message; btn.disabled = false; return; }
+
             try {
                 // 1. Cargar productos
                 status.textContent = '📦 Cargando productos...';
@@ -241,17 +252,7 @@
                     progress.textContent = `Gastos: ${i + 1}/${demoExpenses.length}`;
                 }
 
-                // 6. Actualizar settings
-                await userDoc.update({
-                    settings: {
-                        businessName: 'Cafetería El Aroma',
-                        currency: 'COP',
-                        defaultTax: 19,
-                        defaultMargin: 200,
-                        theme: 'light',
-                        monthlyGoal: 6000000
-                    }
-                });
+                // 6. (Ya no se reemplaza la configuración: borraba el plan, el tipo de negocio y el logo)
 
                 // LISTO
                 status.className = 'status success';

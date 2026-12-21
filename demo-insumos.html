@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="es">
 <head>
+<meta name="robots" content="noindex">
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>GestiónPro - Demo Insumos y Recetas</title>
@@ -183,6 +184,8 @@
 
         async function simulateSale() {
             if (!currentUser) return;
+            // Cada clic crea una venta REAL de $3.000 en esta cuenta: confirmar primero
+            if (!confirm('Esto registra una venta de prueba ($3.000) en ESTA cuenta y descuenta insumos. ¿Continuar?')) return;
             showStatus('Vendiendo 1 Café Americano...', 'loading');
 
             try {
@@ -213,7 +216,7 @@
                     client: '', method: 'Efectivo', notes: 'Venta de prueba',
                     date: new Date().toISOString()
                 };
-                await userCollection('sales').doc(sale.id).set(sale);
+                sale.demo = true; await userCollection('sales').doc(sale.id).set(sale);
 
                 showStatus('✅ ¡Venta realizada! Los insumos se descontaron. Haz clic en "Ver Stock Después de Venta" para comprobarlo.', 'success');
             } catch (e) {
