@@ -98,7 +98,14 @@ document.addEventListener('DOMContentLoaded', () => {
             }
             if (!await CashRollout.route(user.uid, true, "mesero")) return;
             currentUser = user;
-            await loadData();
+            try {
+                await loadData();
+            } catch (err) {
+                console.error('Error cargando datos:', err);
+                const ls = document.getElementById('loading-screen');
+                if (ls) ls.innerHTML = '<div style="text-align:center;padding:24px;color:#e2e8f0;font-family:sans-serif;"><div style="font-size:2.4rem;">📡</div><p style="margin:12px 0;">No se pudieron cargar los pedidos.<br><small>Revisa el internet.</small></p><button onclick="location.reload()" style="padding:12px 20px;border:none;border-radius:10px;background:#10b981;color:#fff;font-weight:700;font-size:1rem;cursor:pointer;">🔄 Reintentar</button></div>';
+                return;
+            }
             document.getElementById('loading-screen').style.display = 'none';
             renderMesas();
             // Aplicar restricciones según rol
@@ -110,15 +117,39 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 });
 
+// Día de operación según la hora del dispositivo (Colombia). Cambia a las 5:00 a. m.,
+// no a medianoche UTC: antes se usaba la fecha UTC, que en Colombia cambia a las 7:00 p. m.,
+// y los pedidos abiertos en la tarde desaparecían (y se borraban) al llegar la noche.
+const BUSINESS_DAY_CUTOFF_HOURS = 5;
+function businessDay(value) {
+    if (value && typeof value.toDate === 'function') value = value.toDate();
+    const d = value instanceof Date ? value : new Date(value);
+    if (isNaN(d.getTime())) return '';
+    const s = new Date(d.getTime() - BUSINESS_DAY_CUTOFF_HOURS * 3600000);
+    return s.getFullYear() + '-' + String(s.getMonth() + 1).padStart(2, '0') + '-' + String(s.getDate()).padStart(2, '0');
+}
+// Un pedido solo se limpia si es de un día de operación anterior Y tiene más de 6 horas.
+function isStaleOrder(createdAt) {
+    const day = businessDay(createdAt);
+    if (!day || day >= businessDay(new Date())) return false;
+    const t = (createdAt && typeof createdAt.toDate === 'function') ? createdAt.toDate().getTime() : new Date(createdAt).getTime();
+    return Number.isFinite(t) && (Date.now() - t) > 6 * 3600000;
+}
+
 // ==========================================
 // BADGE EN VIVO DEL BOTÓN COCINA (pedidos activos/en preparación)
 // ==========================================
+const OPEN_ORDER_STATUSES = ['active', 'preparing', 'ready', 'delivered'];
+
+// Pedidos abiertos EN VIVO: antes cada equipo leía los pedidos solo al abrir la app, y la caja
+// podía cobrar una mesa sin la tanda que el mesero envió después (esos productos no se cobraban).
 function listenKitchenBadge() {
-    const hoy = new Date().toISOString().split('T')[0];
-    userCollection('orders').onSnapshot((snapshot) => {
+    userCollection('orders').where('status', 'in', OPEN_ORDER_STATUSES).onSnapshot((snapshot) => {
+        const hoy = businessDay(new Date());
         const pendingCount = snapshot.docs.filter(doc => {
             const d = doc.data();
-            const isToday = !d.createdAt || d.createdAt.substring(0, 10) === hoy;
+            const day = businessDay(d.createdAt);
+            const isToday = !day || day >= hoy;
             return isToday && (d.status === 'active' || d.status === 'preparing');
         }).length;
         const badge = document.getElementById('cocina-badge');
@@ -126,7 +157,40 @@ function listenKitchenBadge() {
             if (pendingCount > 0) { badge.textContent = pendingCount; badge.style.display = 'flex'; }
             else { badge.style.display = 'none'; }
         }
+        syncOpenOrders(snapshot.docs);
     }, () => { /* silencioso si falla (ej. sin conexión) */ });
+}
+
+function syncOpenOrders(docs) {
+    if (typeof mesaPaymentBusy !== 'undefined' && mesaPaymentBusy) return; // no cambiar la mesa mientras se cobra
+    const byMesa = {};
+    docs.forEach(doc => {
+        const d = doc.data();
+        if (!d.mesaId || !d.status || d.status === 'completed') return;
+        if (d.createdAt && isStaleOrder(d.createdAt)) return;
+        (byMesa[d.mesaId] = byMesa[d.mesaId] || []).push({
+            docId: doc.id, tandaNumber: d.tandaNumber || 1, items: d.items || [],
+            status: d.status, createdAt: d.createdAt, unlocked: false
+        });
+    });
+    let changed = false;
+    new Set([...Object.keys(orders), ...Object.keys(byMesa)]).forEach(mid => {
+        const o = orders[mid] || { pending: [], tandas: [] };
+        const prev = new Map((o.tandas || []).map(t => [t.docId, t]));
+        // Lo que se está editando con autorización del dueño se conserva tal cual
+        const next = (byMesa[mid] || []).map(t => { const p = prev.get(t.docId); return p && p.unlocked ? p : t; });
+        // (Las tandas enviadas sin internet ya vienen en el snapshot: Firestore incluye las escrituras locales)
+        next.sort((a, b) => a.tandaNumber - b.tandaNumber);
+        const before = JSON.stringify((o.tandas || []).map(t => [t.docId, t.status, t.items.length, t.unlocked]));
+        const after = JSON.stringify(next.map(t => [t.docId, t.status, t.items.length, t.unlocked]));
+        if (before !== after) changed = true;
+        o.tandas = next;
+        if (!o.tandas.length && !(o.pending || []).length) { if (orders[mid]) { delete orders[mid]; changed = true; } }
+        else orders[mid] = o;
+    });
+    if (!changed) return;
+    if (document.getElementById('order-view')?.classList.contains('active') && currentMesaId) renderOrderItems();
+    renderMesas();
 }
 
 function userDoc() { return db.collection('users').doc(currentUser.uid); }
@@ -136,7 +200,7 @@ async function loadData() {
     const [productsSnap, mesasSnap, ordersSnap, insumosSnap, recipesSnap, employeesSnap, userDocSnap] = await Promise.all([
         userCollection('products').get(),
         userCollection('mesas').get(),
-        userCollection('orders').get(),
+        userCollection('orders').where('status', 'in', OPEN_ORDER_STATUSES).get(),
         userCollection('insumos').get(),
         userCollection('recipes').get(),
         userCollection('employees').get(),
@@ -154,14 +218,13 @@ async function loadData() {
     
     // Cargar pedidos activos del DIA ACTUAL, agrupados por mesa en TANDAS
     // (cada tanda = una ronda enviada a cocina; varias tandas pueden pertenecer a la misma mesa)
-    const hoy = new Date().toISOString().split('T')[0];
     orders = {};
     ordersSnap.docs.forEach(doc => {
         const data = doc.data();
         if (data.status && data.status !== 'completed') {
-            // Solo cargar pedidos de hoy
-            if (data.createdAt && data.createdAt.substring(0, 10) !== hoy) {
-                // Pedido de otro dia — eliminarlo automaticamente
+            // Solo cargar pedidos del día de operación actual
+            if (data.createdAt && isStaleOrder(data.createdAt)) {
+                // Pedido de un día anterior (y con más de 6 horas) — eliminarlo automaticamente
                 userCollection('orders').doc(doc.id).delete().catch(() => {});
                 return;
             }
@@ -588,6 +651,40 @@ function addItemNote(productId) {
 // RENDER PRINCIPAL: columna de Tandas + panel de tanda pendiente
 // (misma función alimenta tanto la vista móvil como la de escritorio)
 // ==========================================
+function renderSentTandasMobile(o) {
+    const list = document.getElementById('order-items-list');
+    if (!list || !list.parentNode) return;
+    let box = document.getElementById('sent-tandas-mobile');
+    if (!box) {
+        box = document.createElement('div');
+        box.id = 'sent-tandas-mobile';
+        list.parentNode.insertBefore(box, list);
+        if (!document.getElementById('sent-tandas-mobile-style')) {
+            const st = document.createElement('style');
+            st.id = 'sent-tandas-mobile-style';
+            st.textContent = '#sent-tandas-mobile{margin:0 16px 8px;border:1px solid var(--border-glass-strong,#333);border-radius:10px;background:var(--bg-glass,rgba(255,255,255,.04));font-size:.82rem}'
+                + '#sent-tandas-mobile summary{cursor:pointer;padding:10px 12px;font-weight:700;color:var(--text-secondary,#ccc);list-style:none;display:flex;justify-content:space-between;gap:8px}'
+                + '#sent-tandas-mobile summary::-webkit-details-marker{display:none}'
+                + '#sent-tandas-mobile .stm-t{padding:6px 12px 8px;border-top:1px solid var(--border-glass,#2a2a2a)}'
+                + '#sent-tandas-mobile .stm-h{display:flex;justify-content:space-between;font-weight:700;margin-bottom:4px}'
+                + '#sent-tandas-mobile .stm-i{display:flex;justify-content:space-between;gap:8px;color:var(--text-muted,#999);padding:1px 0}'
+                + '@media (min-width:1024px){#sent-tandas-mobile{display:none!important}}';
+            document.head.appendChild(st);
+        }
+    }
+    const tandas = (o.tandas || []).filter(t => t.status !== 'completed');
+    if (!tandas.length) { box.innerHTML = ''; box.style.display = 'none'; return; }
+    box.style.display = '';
+    const total = tandas.reduce((s, t) => s + t.items.reduce((a, i) => a + i.price * i.qty, 0), 0);
+    const wasOpen = !!box.querySelector('details[open]');
+    box.innerHTML = `<details${wasOpen ? ' open' : ''}><summary><span>📋 Ya pedido: ${tandas.length} tanda${tandas.length === 1 ? '' : 's'}</span><span>${formatCurrency(total)} ▾</span></summary>`
+        + tandas.map(t => {
+            const st = TANDA_STATUS_LABELS[t.status] || TANDA_STATUS_LABELS.active;
+            return `<div class="stm-t"><div class="stm-h"><span>Tanda #${String(t.tandaNumber).padStart(3, '0')}</span><span style="color:${st.color}">${st.label}</span></div>`
+                + t.items.map(i => `<div class="stm-i"><span>${i.qty}× ${esc(i.name)}${i.notes ? ' · <i>' + esc(i.notes) + '</i>' : ''}</span><span>${formatCurrency(i.price * i.qty)}</span></div>`).join('') + '</div>';
+        }).join('') + '</details>';
+}
+
 function renderOrderItems() {
     const o = ensureMesaOrder(currentMesaId);
     const pending = o.pending;
@@ -600,6 +697,7 @@ function renderOrderItems() {
     setText('order-count', totalItems);
     setText('order-total-value', formatCurrency(grandTotal));
     setText('tandas-total-mesa', formatCurrency(grandTotal));
+    renderSentTandasMobile(o);
 
     // Resumen de mesa (columna central, escritorio)
     const tandaCount = tandas.length + (pending.length > 0 ? 1 : 0);
@@ -707,10 +805,15 @@ function setText(id, value) {
 // ==========================================
 // ACCIONES DE PEDIDO
 // ==========================================
+let sendOrderBusy = false;
 async function sendOrder() {
+    if (sendOrderBusy) return; // evita enviar la misma tanda dos veces (doble toque o F3 sostenido)
     const o = ensureMesaOrder(currentMesaId);
-    const items = o.pending;
+    // Copia: lo que se toque mientras se envía queda para la siguiente tanda (antes se mezclaba)
+    const items = (o.pending || []).map(i => ({ ...i }));
     if (!items || items.length === 0) { showToast('No hay productos para enviar', 'error'); return; }
+    sendOrderBusy = true;
+    o.pending = [];
 
     const btnSend = document.querySelector('.btn-send');
     if (btnSend) { btnSend.disabled = true; btnSend.textContent = '⏳ Enviando...'; }
@@ -737,10 +840,15 @@ async function sendOrder() {
             updatedAt: new Date().toISOString()
         };
 
-        await userCollection('orders').doc(docId).set(orderDoc);
+        // Sin internet la tanda queda guardada en el equipo y llega a cocina al reconectar:
+        // no esperar más de 5 s la confirmación del servidor.
+        const sent = await Promise.race([
+            userCollection('orders').doc(docId).set(orderDoc).then(() => 'ok'),
+            new Promise(r => setTimeout(() => r('timeout'), 5000))
+        ]);
+        if (sent === 'timeout') showToast('📡 Conexión lenta: la tanda se guardó y llegará a cocina al reconectar', 'warning');
 
         o.tandas.push({ docId, tandaNumber, items, status: 'active', createdAt: orderDoc.createdAt, unlocked: false });
-        o.pending = [];
 
         printKitchenTicket(mesaName + ' · Tanda #' + String(tandaNumber).padStart(3, '0'), items);
         logLastAction(`Tanda #${tandaNumber} enviada a cocina por ${sessionStorage.getItem('activeEmployee') || '—'}`);
@@ -750,6 +858,9 @@ async function sendOrder() {
         renderMesas();
     } catch (error) {
         console.error('Error enviando pedido:', error);
+        // Devolver los productos al pedido pendiente para poder reintentar
+        o.pending = items.concat(o.pending || []);
+        renderOrderItems();
         if(error?.code==='cash-unconfirmed'){showToast('Cobro sin confirmación. NO repitas. Abre Caja en el panel y verifica operaciones pendientes.','warning');}
         else if (error?.code === 'unavailable' || error?.code === 'failed-precondition') {
             showToast('📡 Sin conexión. La tanda se enviará al reconectar.', 'warning');
@@ -759,6 +870,7 @@ async function sendOrder() {
             showToast('⚠️ Error enviando la tanda. Intenta de nuevo.', 'warning');
         }
     } finally {
+        sendOrderBusy = false;
         if (btnSend) { btnSend.disabled = false; btnSend.innerHTML = '🍳 Enviar nueva tanda a cocina'; }
     }
 }
@@ -932,8 +1044,10 @@ function deductInsumos(productId, qty) {
     recipe.ingredients.forEach(ing => {
         const insumo = insumos.find(i => i.id === ing.insumoId);
         if (insumo) {
-            insumo.currentStock = Math.max(0, insumo.currentStock - (ing.quantity * qty));
-            userCollection('insumos').doc(insumo.id).set(insumo);
+            const used = (Number(ing.quantity) || 0) * qty;
+            insumo.currentStock = (Number(insumo.currentStock) || 0) - used;
+            // Solo el campo de stock, con incremento (no pisa cambios de otros equipos)
+            userCollection('insumos').doc(insumo.id).update({ currentStock: firebase.firestore.FieldValue.increment(-used) }).catch(() => {});
         }
     });
 }
@@ -1407,9 +1521,15 @@ document.addEventListener('keydown', (e) => {
     if (tag === 'INPUT' || tag === 'TEXTAREA') {
         if (e.key !== 'F2' && e.key !== 'F3' && e.key !== 'F4') return;
     }
+    if (e.repeat) { e.preventDefault(); return; } // tecla sostenida: no repetir envíos ni cobros
+    const role = sessionStorage.getItem('activeRole');
     if (e.key === 'F2') { e.preventDefault(); document.getElementById('product-search')?.focus(); }
-    else if (e.key === 'F3') { e.preventDefault(); sendOrder(); }
-    else if (e.key === 'F4') { e.preventDefault(); payOrder(); }
+    else if (e.key === 'F3') { e.preventDefault(); const b = document.querySelector('.btn-send'); if (!b || !b.disabled) sendOrder(); }
+    else if (e.key === 'F4') {
+        e.preventDefault();
+        if (role === 'waiter') { showToast('Solo caja o el dueño pueden cobrar', 'warning'); return; }
+        const b = document.getElementById('btn-cobrar'); if (!b || !b.disabled) payOrder();
+    }
 });
 
 function generateId() { return 'id_' + Date.now() + '_' + Math.random().toString(36).substr(2, 9); }
@@ -1459,6 +1579,13 @@ function selectPayMethod(btn, method) {
 function applyMeseroRoleRestrictions(role) {
     // Mesero: solo puede tomar pedidos y enviar, NO puede cobrar ni dividir
     if (role === 'waiter') {
+        document.body.classList.add('role-waiter'); // oculta "💰 Cobrar" de cada producto (ver estilo abajo)
+        if (!document.getElementById('role-waiter-style')) {
+            const st = document.createElement('style');
+            st.id = 'role-waiter-style';
+            st.textContent = '.role-waiter .btn-charge-item{display:none!important}';
+            document.head.appendChild(st);
+        }
         const btnCobrar = document.getElementById('btn-cobrar');
         const btnPrebill = document.getElementById('btn-prebill');
         const btnDividir = document.getElementById('btn-dividir');
