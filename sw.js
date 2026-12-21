@@ -7,7 +7,7 @@
 //   - Auto-actualización: skipWaiting + clients.claim inmediato
 // ==========================================
 
-const CACHE_NAME = 'gestionpro-v28';
+const CACHE_NAME = 'gestionpro-v29';
 const ASSETS_CACHE = 'gestionpro-assets-v26';
 
 // Archivos principales de la app (Network-First)
@@ -37,6 +37,7 @@ const APP_FILES = [
     './admin.js',
     './tickets.js',
     './modules-extra.js',
+    './gp-plus.js',
     './index-v2.html', './mesero-v2.html', './cash-start.html',
     './cash-rollout.js', './cash-compat.js', './cash-start.js', './cash-core.js', './cash-legacy.js', './cash-ui.js', './cash.css',
     './app-cash-v2.js', './modules-extra-cash-v2.js', './mesero-cash-v2.js',
@@ -146,18 +147,46 @@ self.addEventListener('fetch', (event) => {
  * Ideal para JS/HTML/CSS que cambian frecuentemente.
  * Si la red responde, actualiza el caché.
  */
-async function networkFirstStrategy(request) {
+function freshFetch(request) {
+    // Archivos propios: cache:'no-cache' obliga a preguntar al servidor si hay versión nueva
+    // (GitHub Pages guarda copias 10 min y se podían mezclar archivos viejos y nuevos al publicar).
     try {
-        const networkResponse = await fetch(request);
-        if (networkResponse.ok) {
-            // Actualizar caché con la respuesta fresca
-            const cache = await caches.open(CACHE_NAME);
-            cache.put(request, networkResponse.clone());
+        if (new URL(request.url).origin === self.location.origin) {
+            return fetch(new Request(request, { cache: 'no-cache' }));
         }
+    } catch (e) { /* navegador sin soporte: petición normal */ }
+    return fetch(request);
+}
+
+async function saveIfOk(request, response) {
+    try {
+        if (response && response.ok) {
+            const cache = await caches.open(CACHE_NAME);
+            await cache.put(request, response.clone());
+        }
+    } catch (e) {}
+}
+
+async function networkFirstStrategy(request) {
+    const fresh = freshFetch(request);
+    try {
+        const exact = await caches.match(request);
+        if (exact) {
+            // Señal débil: si la red tarda más de 6 s, usar la copia guardada de ESTE mismo archivo
+            const response = await Promise.race([fresh, new Promise(r => setTimeout(() => r(null), 6000))]);
+            if (!response) {
+                fresh.then(r => saveIfOk(request, r)).catch(() => {});
+                return exact;
+            }
+            await saveIfOk(request, response);
+            return response;
+        }
+        const networkResponse = await fresh;
+        await saveIfOk(request, networkResponse);
         return networkResponse;
     } catch (error) {
-        // Sin internet: devolver desde caché
-        const cached = await caches.match(request);
+        // Sin internet: devolver desde caché (también la versión guardada sin "?v=")
+        const cached = await caches.match(request) || await caches.match(request, { ignoreSearch: true });
         if (cached) return cached;
 
         // Si es HTML y no está en caché, devolver index.html como fallback (SPA)
